@@ -92,19 +92,19 @@ export async function findEligibleCampaigns(supabase: Client): Promise<EligibleC
   if (!campaigns || campaigns.length === 0) return [];
 
   const icpIds = [...new Set(campaigns.map((c) => c.ideal_customer_profile_id).filter((id): id is string => Boolean(id)))];
-  const { data: icps } = await supabase.from("ideal_customer_profiles").select("id, criteria").in("id", icpIds);
-  const criteriaById = new Map((icps ?? []).map((i) => [i.id, i.criteria as Record<string, unknown> | null]));
+  const { data: icps } = await supabase.from("ideal_customer_profiles").select("id, organization_id, criteria").in("id", icpIds);
+  const criteriaById = new Map((icps ?? []).map((i) => [i.organization_id + ":" + i.id, i.criteria as Record<string, unknown> | null]));
 
   const eligible: EligibleCampaign[] = [];
   for (const campaign of campaigns) {
-    const criteria = campaign.ideal_customer_profile_id ? criteriaById.get(campaign.ideal_customer_profile_id) : null;
+    const criteria = campaign.ideal_customer_profile_id ? criteriaById.get(campaign.organization_id + ":" + campaign.ideal_customer_profile_id) : null;
     if (!criteria || Object.keys(criteria).length === 0) continue;
 
     const discoveryDue = isDiscoveryDue(campaign);
     const discoverySkipReason = discoveryDue ? null : campaign.discovery_state === "stopped" ? "stopped" : "not_due";
 
     if (campaign.status !== "active") {
-      const { error } = await supabase.from("campaigns").update({ status: "active" }).eq("id", campaign.id);
+      const { error } = await supabase.from("campaigns").update({ status: "active" }).eq("id", campaign.id).eq("organization_id", campaign.organization_id);
       if (error) continue; // Leave it for next run rather than processing a campaign still shown as draft.
       eligible.push({ id: campaign.id, organizationId: campaign.organization_id, wasAutoLaunched: true, discoveryDue, discoverySkipReason });
     } else {
@@ -235,6 +235,7 @@ export async function runDiscoveryForCampaign(
     .from("ideal_customer_profiles")
     .select("criteria")
     .eq("id", campaign.ideal_customer_profile_id)
+    .eq("organization_id", organizationId)
     .maybeSingle();
 
   const icpCriteria = (icp?.criteria as Record<string, unknown> | null) ?? null;
@@ -262,13 +263,13 @@ export async function runDiscoveryForCampaign(
   const runStartedAtIso = resumableRun ? (resumableRun.startedAt ?? new Date().toISOString()) : new Date().toISOString();
 
   const agentRun: AgentRunHandle | null = resumableRun
-    ? { id: resumableRun.id }
+    ? { id: resumableRun.id, organizationId }
     : await createAgentRun(organizationId, "lead_discovery", { campaignId, scheduled: true, targetLeads } as unknown as Json, supabase, runStartedAtIso);
 
   if (!agentRun) return { ran: false, newLeads: 0, reason: "provider_error" };
 
   if (resumableRun && resumableRun.status !== "running") {
-    await supabase.from("agent_runs").update({ status: "running" }).eq("id", agentRun.id);
+    await supabase.from("agent_runs").update({ status: "running" }).eq("id", agentRun.id).eq("organization_id", organizationId);
   }
 
   await markDiscoveryRunning(supabase, campaignId, organizationId);

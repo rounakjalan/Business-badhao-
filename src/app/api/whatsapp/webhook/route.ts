@@ -142,7 +142,7 @@ export async function POST(request: Request) {
         // so the thread stays complete without fabricating content.
         const body = message.type === "text" ? (message.text?.body ?? "") : `[Received a ${message.type} message — not yet supported]`;
 
-        await admin.from("messages").insert({
+        const { error: insertError } = await admin.from("messages").insert({
           organization_id: account.organizationId,
           conversation_id: conversation.conversationId,
           lead_id: leadId,
@@ -155,7 +155,10 @@ export async function POST(request: Request) {
           metadata: { whatsappMessageType: message.type } as unknown as Json,
         });
 
-        await admin.from("conversations").update({ last_message_at: new Date().toISOString(), status: "open" }).eq("id", conversation.conversationId);
+        if (insertError) return NextResponse.json({ error: "Message storage failed" }, { status: 503 });
+        const { error: updateError } = await admin.from("conversations").update({ last_message_at: new Date().toISOString(), status: "open" })
+          .match({ id: conversation.conversationId, organization_id: account.organizationId });
+        if (updateError) return NextResponse.json({ error: "Conversation update failed" }, { status: 503 });
 
         if (message.type === "text") {
           await respondToConversation(admin, { organizationId: account.organizationId, conversationId: conversation.conversationId, leadId });

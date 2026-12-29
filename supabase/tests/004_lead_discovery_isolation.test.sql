@@ -81,10 +81,8 @@ end $$;
 
 -- Bob cannot directly fetch Acme's discovered prospect by id either.
 do $$
-declare found record;
 begin
-  select * into found from public.prospects where id = '22222222-0000-0000-0000-000000000010';
-  if found is not null then
+  if exists (select 1 from public.prospects where id = '22222222-0000-0000-0000-000000000010') then
     raise exception 'FAIL: Bob fetched Acme''s discovered prospect by id directly';
   end if;
   raise notice 'PASS: Bob cannot fetch Acme''s discovered prospect by direct id lookup.';
@@ -113,7 +111,9 @@ begin
     values ('aaaaaaaa-0000-0000-0000-000000000001', 'Hostile Prospect', 'hostile.example');
     raise exception 'FAIL: Bob should not be able to insert a prospect into Acme''s org';
   exception
-    when insufficient_privilege or others then
+    when insufficient_privilege then
+      -- A missing table grant is not proof that the row policy worked.
+      if sqlerrm not like 'new row violates row-level security policy for table %' then raise; end if;
       raise notice 'PASS: Bob was blocked from inserting a prospect into Acme''s org (%).', sqlerrm;
   end;
 end $$;

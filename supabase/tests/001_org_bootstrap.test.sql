@@ -67,7 +67,9 @@ begin
     values ('aaaaaaaa-0000-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222', 'owner');
     raise exception 'FAIL: Bob should NOT be able to add himself to Acme Inc';
   exception
-    when insufficient_privilege or others then
+    when insufficient_privilege then
+      -- A missing table grant is not proof that the row policy worked.
+      if sqlerrm not like 'new row violates row-level security policy for table %' then raise; end if;
       raise notice 'PASS: Bob was blocked from joining Acme Inc (%).', sqlerrm;
   end;
 end $$;
@@ -135,7 +137,9 @@ begin
     insert into public.profiles (id, email, full_name) values ('66666666-6666-6666-6666-666666666666', 'fake@frank.test', 'Fake Frank');
     raise exception 'FAIL: Eve should NOT be able to insert a profile row under Frank''s id';
   exception
-    when insufficient_privilege or others then
+    when insufficient_privilege then
+      -- A missing table grant is not proof that the row policy worked.
+      if sqlerrm not like 'new row violates row-level security policy for table %' then raise; end if;
       raise notice 'PASS: Eve was blocked from inserting a profile row under someone else''s id (%).', sqlerrm;
   end;
 end $$;

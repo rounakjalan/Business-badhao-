@@ -45,17 +45,17 @@ export async function loadLeadContext(supabase: Client, leadId: string, organiza
   if (!lead) return null;
 
   const [contacts, prospect, campaign, latestResearch] = await Promise.all([
-    supabase.from("contacts").select("full_name, is_primary").eq("lead_id", leadId),
+    supabase.from("contacts").select("full_name, is_primary").eq("organization_id", organizationId).eq("lead_id", leadId),
     lead.prospect_id
-      ? supabase.from("prospects").select("company_name, website, title, raw_data").eq("id", lead.prospect_id).maybeSingle()
+      ? supabase.from("prospects").select("company_name, website, title, raw_data").eq("id", lead.prospect_id).eq("organization_id", organizationId).maybeSingle()
       : Promise.resolve({ data: null }),
     lead.campaign_id
-      ? supabase.from("campaigns").select("name, objective, ideal_customer_profile_id").eq("id", lead.campaign_id).maybeSingle()
+      ? supabase.from("campaigns").select("name, objective, ideal_customer_profile_id").eq("id", lead.campaign_id).eq("organization_id", organizationId).maybeSingle()
       : Promise.resolve({ data: null }),
     supabase
       .from("lead_research")
       .select("summary, findings")
-      .eq("lead_id", leadId)
+      .eq("lead_id", leadId).eq("organization_id", organizationId)
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -76,7 +76,7 @@ export async function loadLeadContext(supabase: Client, leadId: string, organiza
     const { data: icp } = await supabase
       .from("ideal_customer_profiles")
       .select("criteria")
-      .eq("id", campaign.data.ideal_customer_profile_id)
+      .eq("id", campaign.data.ideal_customer_profile_id).eq("organization_id", organizationId)
       .maybeSingle();
     icpCriteria = (icp?.criteria as Record<string, unknown> | null) ?? null;
   }
@@ -131,7 +131,7 @@ export async function researchLead(
   // callers only one ever gets a row back here; the other sees the row
   // already flipped to "researching" by the time its own WHERE clause is
   // evaluated and correctly claims nothing.
-  const { data: claimed } = await supabase
+  const { data: claimed, error: claimError } = await supabase
     .from("leads")
     .update({ research_status: "researching" })
     .eq("id", leadId)
@@ -140,6 +140,7 @@ export async function researchLead(
     .select("id")
     .maybeSingle();
 
+  if (claimError) return { ok: false, message: "Could not claim the lead for research." };
   if (!claimed) {
     return { ok: false, message: "This lead is already being researched.", code: "already_in_progress" };
   }
@@ -179,32 +180,23 @@ export async function researchLead(
     });
     result.research.confidence = confidence;
 
-    await supabase.from("lead_research").insert({
-      organization_id: organizationId,
-      lead_id: leadId,
-      summary: result.research.companySummary,
-      findings: result.research as unknown as Json,
-      source: "ai",
+    const { error } = await supabase.rpc("save_lead_research", {
+      org: organizationId,
+      lead: leadId,
+      summary_text: result.research.companySummary,
+      details: result.research as unknown as Json,
     });
-    await supabase
-      .from("leads")
-      .update({ research_status: "completed", research_error: null })
-      .eq("id", leadId)
-      .eq("organization_id", organizationId);
-  } else {
-    // Recorded so the automatic pipeline never retries this lead on a later
-    // cycle (see finishPendingLeads) and the lead page can show it honestly
-    // instead of looking indistinguishable from "never researched". The
-    // existing manual "Run AI Research" button is unaffected — it calls this
-    // same function regardless of the lead's current research_status.
-    await supabase
-      .from("leads")
-      .update({ research_status: "failed", research_error: result.message })
-      .eq("id", leadId)
-      .eq("organization_id", organizationId);
+    if (!error) return result;
   }
 
-  return result;
+  const message = result.ok ? "Could not save the research result." : result.message;
+  const { error: failureError } = await supabase
+    .from("leads")
+    .update({ research_status: "failed", research_error: message })
+    .eq("id", leadId)
+    .eq("organization_id", organizationId)
+    .eq("research_status", "researching");
+  return { ok: false, message: failureError ? "Could not record the research failure." : message };
 }
 
 export async function qualifyLead(
@@ -240,18 +232,11 @@ export async function qualifyLead(
       .filter(Boolean)
       .join(". ");
 
-    await supabase.from("lead_scores").insert({
-      organization_id: organizationId,
-      lead_id: leadId,
-      score: Math.round(q.qualificationScore),
-      reason: reason || null,
-      scored_by: "agent",
+    const { error } = await supabase.rpc("save_lead_score", {
+      org: organizationId, lead: leadId, points: Math.round(q.qualificationScore),
+      explanation: reason || null, decision: q.recommendedStatus,
     });
-    await supabase
-      .from("leads")
-      .update({ current_score: Math.round(q.qualificationScore), qualification_status: q.recommendedStatus })
-      .eq("id", leadId)
-      .eq("organization_id", organizationId);
+    if (error) return { ok: false, message: "Could not save the qualification result." };
   }
 
   return result;
@@ -311,7 +296,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
       ).data
     : null;
 
-  const identity = await resolveLeadIdentity(supabase, leadId);
+  const identity = await resolveLeadIdentity(supabase, organizationId, leadId);
   const whatsappConfig = await getWhatsAppAutomationConfig(organizationId);
   const gmailStatus = await getGmailConnectionStatus(organizationId);
 
@@ -358,7 +343,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
   const { data: latestScore } = await supabase
     .from("lead_scores")
     .select("reason")
-    .eq("lead_id", leadId)
+    .eq("lead_id", leadId).eq("organization_id", organizationId)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -427,7 +412,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
         status: "failed",
         metadata: { automationKind: "initial_outreach", aiDrafted: true, error: sendResult.message, code: sendResult.code } as unknown as Json,
       })
-      .eq("id", reserved.id);
+      .eq("id", reserved.id).eq("organization_id", organizationId);
     await completeAgentRun(agentRun, "failed", { stage: "send", code: sendResult.code, message: sendResult.message } as unknown as Json, supabase);
     return { attempted: true, ok: false, channel: "whatsapp", code: sendResult.code, message: sendResult.message };
   }
@@ -439,10 +424,10 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
       external_id: sendResult.messageId,
       metadata: { automationKind: "initial_outreach", aiDrafted: true, templateName: whatsappConfig.templateName } as unknown as Json,
     })
-    .eq("id", reserved.id);
+    .eq("id", reserved.id).eq("organization_id", organizationId);
 
   if (conversationId) {
-    await supabase.from("conversations").update({ last_message_at: new Date().toISOString() }).eq("id", conversationId);
+    await supabase.from("conversations").update({ last_message_at: new Date().toISOString() }).eq("id", conversationId).eq("organization_id", organizationId);
   }
   // The dedup gate above and every future sweep's eligibility check both
   // key off this — only ever set once a real provider message id came back.

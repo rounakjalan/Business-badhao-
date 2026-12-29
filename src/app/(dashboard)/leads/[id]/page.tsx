@@ -53,7 +53,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   // the outreach panel display, or the UI could show "no email" while a
   // send would actually find one, or the reverse.
   const [identity, gmailStatus, businessContext] = await Promise.all([
-    resolveLeadIdentity(supabase, id),
+    resolveLeadIdentity(supabase, currentOrg.organizationId, id),
     getConnectionStatus(currentOrg.organizationId),
     getBusinessContext(currentOrg.organizationId, supabase),
   ]);

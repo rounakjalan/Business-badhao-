@@ -49,6 +49,7 @@ export const getCurrentOrg = cache(async (): Promise<CurrentOrg | null> => {
     .select("organization_id, role")
     .eq("user_id", user.id)
     .order("created_at", { ascending: true })
+    .order("id", { ascending: true })
     .limit(1)
     .maybeSingle();
 
@@ -62,9 +63,11 @@ export const getCurrentOrg = cache(async (): Promise<CurrentOrg | null> => {
     .eq("id", membership.organization_id)
     .maybeSingle();
 
+  if (!organization) return null;
+
   return {
     organizationId: membership.organization_id,
-    organizationName: organization?.name ?? "",
+    organizationName: organization.name,
     role: membership.role,
   };
 });

@@ -159,7 +159,7 @@ describe("getCurrentOrg — current single-organization resolution (intentional 
     expect(fromSpy).not.toHaveBeenCalled();
   });
 
-  it("falls back to an empty organization name (never throws) if the organizations row can't be found", async () => {
+  it("denies a stale membership if the organizations row can't be found", async () => {
     vi.mocked(createClient).mockResolvedValue(
       fakeSupabase({
         user: { id: "user-1" },
@@ -168,7 +168,7 @@ describe("getCurrentOrg — current single-organization resolution (intentional 
       }) as never
     );
 
-    expect(await getCurrentOrg()).toEqual({ organizationId: "org-1", organizationName: "", role: "owner" });
+    expect(await getCurrentOrg()).toBeNull();
   });
 });
 

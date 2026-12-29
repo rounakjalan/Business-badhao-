@@ -1443,6 +1443,26 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      save_campaign_with_icp: {
+        Args: { org: string; campaign_name: string; goal: string | null; description_text: string | null; audience: string | null; launch: boolean; icp: Json | null };
+        Returns: string;
+      };
+      save_discovered_lead: {
+        Args: { org: string; campaign: string; source_id: string | null; company: string; contact_email: string | null; contact_phone: string | null; site: string | null; evidence: Json };
+        Returns: string;
+      };
+      save_lead_research: {
+        Args: { org: string; lead: string; summary_text: string; details: Json };
+        Returns: undefined;
+      };
+      save_lead_score: {
+        Args: { org: string; lead: string; points: number; explanation: string | null; decision: string };
+        Returns: undefined;
+      };
+      close_deal: {
+        Args: { org: string; deal: string; outcome: "won" | "lost"; reason: string | null };
+        Returns: undefined;
+      };
       is_org_member: {
         Args: { target_org: string };
         Returns: boolean;

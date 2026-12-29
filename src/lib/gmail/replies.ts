@@ -96,7 +96,7 @@ type GmailMessage = {
 
 export type CheckRepliesResult =
   | { ok: true; newReplies: number; matchedLeadIds: string[]; unmatchedSenders: string[] }
-  | { ok: false; code: "not_connected" | "reauth_required" | "not_configured" | "network_error"; message: string };
+  | { ok: false; code: "not_connected" | "reauth_required" | "not_configured" | "network_error" | "database_error"; message: string };
 
 /**
  * Polls the connected mailbox for messages added since the last check,
@@ -180,11 +180,11 @@ export async function checkForReplies(organizationId: string): Promise<CheckRepl
     }
 
     const conversation = await ensureConversation(admin, organizationId, leadId, "email");
-    if (!conversation.ok) continue;
+    if (!conversation.ok) return { ok: false, code: "database_error", message: "Could not open the reply conversation." };
 
     const body = messageResult.data.payload ? extractPlainTextBody(messageResult.data.payload) : "";
 
-    await admin.from("messages").insert({
+    const { error: insertError } = await admin.from("messages").insert({
       organization_id: organizationId,
       conversation_id: conversation.conversationId,
       lead_id: leadId,
@@ -198,7 +198,10 @@ export async function checkForReplies(organizationId: string): Promise<CheckRepl
       metadata: { gmailThreadId: messageResult.data.threadId } as unknown as Json,
     });
 
-    await admin.from("conversations").update({ last_message_at: new Date().toISOString(), status: "open" }).eq("id", conversation.conversationId);
+    if (insertError) return { ok: false, code: "database_error", message: "Could not save the reply." };
+    const { error: updateError } = await admin.from("conversations").update({ last_message_at: new Date().toISOString(), status: "open" })
+      .match({ id: conversation.conversationId, organization_id: organizationId });
+    if (updateError) return { ok: false, code: "database_error", message: "Could not update the conversation." };
 
     // Only actually replies while the conversation is still AI-owned — see
     // respondToConversation's own doc comment. A failure here (AI provider

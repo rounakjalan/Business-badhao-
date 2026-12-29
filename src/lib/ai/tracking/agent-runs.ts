@@ -6,7 +6,7 @@ import type { Database } from "@/types/database.types";
 type TrackingClient = SupabaseClient<Database>;
 import type { Json } from "@/types/database.types";
 
-export type AgentRunHandle = { id: string };
+export type AgentRunHandle = { id: string; organizationId: string };
 
 /**
  * Creates a real agent_runs row for an AI execution that is actually
@@ -42,7 +42,7 @@ export async function createAgentRun(
       console.error("[ai] failed to create agent_run", error);
       return null;
     }
-    return { id: data.id };
+    return { id: data.id, organizationId };
   } catch (error) {
     console.error("[ai] failed to create agent_run", error);
     return null;
@@ -62,7 +62,7 @@ export async function completeAgentRun(
     const { error } = await supabase
       .from("agent_runs")
       .update({ status, output, completed_at: new Date().toISOString() })
-      .eq("id", run.id);
+      .eq("id", run.id).eq("organization_id", run.organizationId);
 
     if (error) {
       console.error("[ai] failed to complete agent_run", error);
@@ -86,7 +86,7 @@ export async function updateAgentRunOutput(run: AgentRunHandle | null, output: J
 
   try {
     const supabase = client ?? (await createClient());
-    const { error } = await supabase.from("agent_runs").update({ output }).eq("id", run.id);
+    const { error } = await supabase.from("agent_runs").update({ output }).eq("id", run.id).eq("organization_id", run.organizationId);
     if (error) {
       console.error("[ai] failed to update agent_run output", error);
     }

@@ -88,7 +88,7 @@ export default async function ConversationsPage({ searchParams }: { searchParams
   }
 
   const leadIds = [...new Set(selected.conversations.map((c) => c.lead_id))];
-  const identities = await resolveLeadIdentities(supabase, leadIds);
+  const identities = await resolveLeadIdentities(supabase, currentOrg.organizationId, leadIds);
 
   const rows: ConversationRow[] = selected.conversations.map((c) => ({
     id: c.id,

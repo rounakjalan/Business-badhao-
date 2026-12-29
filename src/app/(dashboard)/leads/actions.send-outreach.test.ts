@@ -100,7 +100,7 @@ function seedTables(): Tables {
   return {
     leads: [{ id: "lead-1", organization_id: "org-1", status: "new", prospect_id: "prospect-1" }],
     contacts: [],
-    prospects: [{ id: "prospect-1", company_name: "Bright Pixel", email: "priya@brightpixel.in", phone: null, contact_name: null }],
+    prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", email: "priya@brightpixel.in", phone: null, contact_name: null }],
     conversations: [],
     messages: [],
   };

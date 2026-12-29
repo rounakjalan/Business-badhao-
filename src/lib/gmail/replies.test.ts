@@ -93,7 +93,7 @@ function makeAdminClient(config: {
       return Promise.resolve({ data: null, error: null });
     },
     update: (values: Row) => ({
-      eq: () => {
+      match: () => {
         updated.push({ table, values });
         return Promise.resolve({ data: null, error: null });
       },
@@ -310,7 +310,7 @@ describe("checkRepliesForAllConnectedOrganizations", () => {
           }),
         }),
         insert: () => Promise.resolve({ data: null, error: null }),
-        update: () => ({ eq: () => Promise.resolve({ data: null, error: null }) }),
+        update: () => ({ match: () => Promise.resolve({ data: null, error: null }) }),
       };
     };
     return { from } as unknown as ReturnType<typeof createAdminClient>;

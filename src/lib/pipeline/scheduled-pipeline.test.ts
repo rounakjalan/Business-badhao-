@@ -1,3 +1,4 @@
+import { fakeLeadRpc } from "@/lib/pipeline/testing/atomic-writes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InstagramDiscoveryTool } from "@/lib/instagram-discovery/instagram-discovery-tool";
 
@@ -16,7 +17,8 @@ vi.mock("@/lib/instagram-discovery/connection", () => ({ getInstagramDiscoveryCo
 // the "right" answer).
 
 import { DEFAULT_OPENROUTER_MODEL } from "@/lib/ai/providers/openrouter";
-import { finishPendingLeads, runDiscoveryForCampaign } from "@/lib/pipeline/scheduled-pipeline";
+import { resolveLeadIdentities } from "@/lib/lead-names";
+import { findEligibleCampaigns, finishPendingLeads, runDiscoveryForCampaign } from "@/lib/pipeline/scheduled-pipeline";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 const TAVILY_URL = "https://api.tavily.com/search";
@@ -119,6 +121,10 @@ function createFakeSupabase(tables: Tables) {
         filters.push((row) => row[column] === value);
         return api;
       },
+      in(column: string, values: unknown[]) {
+        filters.push((row) => values.includes(row[column]));
+        return api;
+      },
       neq(column: string, value: unknown) {
         filters.push((row) => row[column] !== value);
         return api;
@@ -164,7 +170,7 @@ function createFakeSupabase(tables: Tables) {
     return api;
   }
 
-  return { from: (table: string) => builder(table) } as never;
+  return { from: (table: string) => builder(table), rpc: fakeLeadRpc(tables) } as never;
 }
 
 function openRouterResponse(body: unknown, model = DEFAULT_OPENROUTER_MODEL) {
@@ -181,6 +187,36 @@ function openRouterResponse(body: unknown, model = DEFAULT_OPENROUTER_MODEL) {
 
 const ENV_KEYS = ["TAVILY_API_KEY", "EXA_API_KEY", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "AI_PROVIDER", "AI_FALLBACK_PROVIDER"] as const;
 const savedEnv: Record<string, string | undefined> = {};
+
+it("filters foreign IDs and linked contacts and prospects even on an admin client", async () => {
+  const tables: Tables = {
+    leads: [
+      { id: "own", organization_id: "a", prospect_id: "other-prospect" },
+      { id: "foreign", organization_id: "b" },
+      { id: "linked", organization_id: "a", prospect_id: "own-prospect" },
+    ],
+    contacts: [{ lead_id: "own", organization_id: "b", is_primary: true, full_name: "Other tenant" }],
+    prospects: [
+      { id: "other-prospect", organization_id: "b", company_name: "Private" },
+      { id: "own-prospect", organization_id: "a", company_name: "Visible" },
+    ],
+  };
+  const found = await resolveLeadIdentities(createFakeSupabase(tables), "a", ["own", "foreign", "linked"]);
+  expect(found.has("foreign")).toBe(false);
+  expect(found.get("own")).toEqual({ name: "Unnamed lead", email: null, phone: null });
+  expect(found.get("linked")?.name).toBe("Visible");
+});
+
+it("does not activate a draft using another workspace's ICP even with an administrative client", async () => {
+  const tables: Tables = {
+    campaigns: [{ id: "draft", organization_id: "a", status: "draft", ideal_customer_profile_id: "foreign" }],
+    ideal_customer_profiles: [{ id: "foreign", organization_id: "b", criteria: { industry: "Retail" } }],
+  };
+  expect(await findEligibleCampaigns(createFakeSupabase(tables))).toEqual([]);
+  expect(tables.campaigns[0].status).toBe("draft");
+  tables.ideal_customer_profiles[0].organization_id = "a";
+  expect(await findEligibleCampaigns(createFakeSupabase(tables))).toMatchObject([{ id: "draft", organizationId: "a", wasAutoLaunched: true }]);
+});
 
 describe("runDiscoveryForCampaign — real automatic contact discovery wiring", () => {
   beforeEach(() => {
@@ -326,7 +362,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
           discovery_next_run_at: null,
         },
       ],
-      ideal_customer_profiles: [{ id: "icp-1", criteria: { location: "Pune", industry: "Web Design" } }],
+      ideal_customer_profiles: [{ id: "icp-1", organization_id: "org-1", criteria: { location: "Pune", industry: "Web Design" } }],
     };
   }
 
@@ -592,7 +628,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
     stubResearchAndQualification();
     const tables: Tables = {
       leads: [seedLead({ id: "1" })],
-      prospects: [{ id: "prospect-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
+      prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
     };
     const supabase = createFakeSupabase(tables);
 
@@ -609,7 +645,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
     stubResearchAndQualification();
     const tables: Tables = {
       leads: [seedLead({ id: "1", research_status: "completed" })],
-      prospects: [{ id: "prospect-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
+      prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
       lead_research: [{ id: "existing-research", lead_id: "lead-1", organization_id: "org-1", summary: "Already researched.", findings: {}, source: "ai" }],
     };
     const supabase = createFakeSupabase(tables);
@@ -628,7 +664,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
     stubResearchAndQualification();
     const tables: Tables = {
       leads: [seedLead({ id: "1", research_status: "failed", research_error: "a previous attempt failed" })],
-      prospects: [{ id: "prospect-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
+      prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
     };
     const supabase = createFakeSupabase(tables);
 
@@ -663,8 +699,8 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
     const tables: Tables = {
       leads: [seedLead({ id: "1", prospect_id: "prospect-fail" }), seedLead({ id: "2", prospect_id: "prospect-good" })],
       prospects: [
-        { id: "prospect-fail", company_name: "FailCo", website: null, title: null },
-        { id: "prospect-good", company_name: "GoodCo", website: "goodco.example", title: null },
+        { id: "prospect-fail", organization_id: "org-1", company_name: "FailCo", website: null, title: null },
+        { id: "prospect-good", organization_id: "org-1", company_name: "GoodCo", website: "goodco.example", title: null },
       ],
     };
     const supabase = createFakeSupabase(tables);

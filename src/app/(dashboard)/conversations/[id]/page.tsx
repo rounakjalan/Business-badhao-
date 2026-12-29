@@ -21,7 +21,7 @@ export default async function ConversationDetailPage({ params }: { params: Promi
   if (!conversation) notFound();
 
   const [identity, lead, messages, buyingIntentHistory] = await Promise.all([
-    resolveLeadIdentity(supabase, conversation.lead_id),
+    resolveLeadIdentity(supabase, currentOrg.organizationId, conversation.lead_id),
     supabase.from("leads").select("current_score").eq("id", conversation.lead_id).maybeSingle(),
     supabase
       .from("messages")

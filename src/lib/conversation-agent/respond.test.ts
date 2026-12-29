@@ -116,7 +116,7 @@ describe("respondToConversation", () => {
     vi.mocked(detectIntent).mockResolvedValue({ ok: true, analysis: { intent: "HIGH_INTENT", confidence: "high", reasoning: "Asked for pricing", detectedObjections: [], detectedBuyingSignals: ["asked for pricing"], recommendedNextAction: "Send price" } });
     vi.mocked(generateConversationReply).mockResolvedValue({ ok: true, reply: VALID_REPLY });
     vi.mocked(sendGmailMessage).mockResolvedValue({ ok: true, messageId: "gmail-msg-1", threadId: "thread-1", fromAddress: "studio@example.com" });
-    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1" });
+    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1", organizationId: "org-1" });
 
     const { supabase, inserted, updated, touchedTables } = makeAdminClient({
       conversations: [conversationRow()],
@@ -149,7 +149,7 @@ describe("respondToConversation", () => {
     vi.mocked(detectIntent).mockResolvedValue({ ok: false, message: "not configured" });
     vi.mocked(generateConversationReply).mockResolvedValue({ ok: true, reply: VALID_REPLY });
     vi.mocked(sendWhatsAppMessage).mockResolvedValue({ ok: true, messageId: "wamid-1" });
-    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1" });
+    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1", organizationId: "org-1" });
 
     const { supabase } = makeAdminClient({
       conversations: [conversationRow({ channel: "whatsapp", buying_intent: "medium" })],
@@ -168,7 +168,7 @@ describe("respondToConversation", () => {
     vi.mocked(getBusinessContext).mockResolvedValue(EMPTY_BUSINESS_CONTEXT);
     vi.mocked(detectIntent).mockResolvedValue({ ok: false, message: "not configured" });
     vi.mocked(generateConversationReply).mockResolvedValue({ ok: false, message: "The AI provider returned an unexpected response." });
-    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1" });
+    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1", organizationId: "org-1" });
 
     const { supabase, inserted } = makeAdminClient({
       conversations: [conversationRow()],
@@ -188,7 +188,7 @@ describe("respondToConversation", () => {
     vi.mocked(detectIntent).mockResolvedValue({ ok: false, message: "not configured" });
     vi.mocked(generateConversationReply).mockResolvedValue({ ok: true, reply: VALID_REPLY });
     vi.mocked(sendGmailMessage).mockResolvedValue({ ok: false, code: "reauth_required", message: "Reconnect Gmail." });
-    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1" });
+    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1", organizationId: "org-1" });
 
     const { supabase, updated } = makeAdminClient({
       conversations: [conversationRow()],
@@ -208,7 +208,7 @@ describe("respondToConversation", () => {
     vi.mocked(detectIntent).mockResolvedValue({ ok: false, message: "The AI provider is rate-limiting requests right now — try again shortly." });
     vi.mocked(generateConversationReply).mockResolvedValue({ ok: true, reply: VALID_REPLY });
     vi.mocked(sendGmailMessage).mockResolvedValue({ ok: true, messageId: "gmail-msg-2", threadId: "thread-1", fromAddress: "studio@example.com" });
-    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1" });
+    vi.mocked(createAgentRun).mockResolvedValue({ id: "run-1", organizationId: "org-1" });
 
     const { supabase } = makeAdminClient({
       conversations: [conversationRow({ buying_intent: "low" })],

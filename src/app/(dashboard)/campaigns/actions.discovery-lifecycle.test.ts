@@ -1,3 +1,4 @@
+import { fakeLeadRpc } from "@/lib/pipeline/testing/atomic-writes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // STEP 7 — target-based, durable, resumable discovery. Proves the rewritten
@@ -124,7 +125,7 @@ function createFakeSupabase(tables: Tables) {
     return api;
   }
 
-  return { from: (table: string) => builder(table) } as never;
+  return { from: (table: string) => builder(table), rpc: fakeLeadRpc(tables) } as never;
 }
 
 function openRouterResponse(body: unknown, model = DEFAULT_OPENROUTER_MODEL) {
@@ -231,7 +232,7 @@ function stubPipeline(available: number) {
 function seedTables(): Tables {
   return {
     campaigns: [{ id: "campaign-1", organization_id: "org-1", name: "Retail Push", objective: "Find retail businesses", ideal_customer_profile_id: "icp-1" }],
-    ideal_customer_profiles: [{ id: "icp-1", criteria: { location: "Pune", industry: "Retail" } }],
+    ideal_customer_profiles: [{ id: "icp-1", organization_id: "org-1", criteria: { location: "Pune", industry: "Retail" } }],
   };
 }
 

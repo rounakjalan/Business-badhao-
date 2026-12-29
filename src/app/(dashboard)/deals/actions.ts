@@ -27,7 +27,7 @@ async function loadDealContext(dealId: string, organizationId: string) {
   if (!deal) return null;
 
   const [identity, campaign, conversation] = await Promise.all([
-    deal.lead_id ? resolveLeadIdentity(supabase, deal.lead_id) : Promise.resolve(null),
+    deal.lead_id ? resolveLeadIdentity(supabase, organizationId, deal.lead_id) : Promise.resolve(null),
     deal.campaign_id ? supabase.from("campaigns").select("objective").eq("id", deal.campaign_id).maybeSingle() : Promise.resolve({ data: null }),
     // Prefer the specific conversation this deal was created from; fall
     // back to the lead's most recent one for deals created before that
@@ -94,12 +94,13 @@ export async function runDealAgentAction(dealId: string): Promise<DealAgentResul
 
   if (result.ok) {
     const supabase = await createClient();
-    await supabase.from("deal_events").insert({
+    const { error } = await supabase.from("deal_events").insert({
       organization_id: currentOrg.organizationId,
       deal_id: dealId,
       event_type: "ai_recommendation",
       payload: result.recommendation as unknown as Json,
     });
+    if (error) return { ok: false, message: "Could not save the deal recommendation." };
     revalidatePath(`/deals/${dealId}`);
   }
 
@@ -159,7 +160,7 @@ export async function runLossAnalysisAction(dealId: string): Promise<LossAnalysi
       currentBuyingIntent: context.currentBuyingIntent,
     } as unknown as Json;
 
-    const { data: existing } = await supabase
+    const { data: existing, error: lookupError } = await supabase
       .from("loss_analysis")
       .select("id")
       .eq("organization_id", currentOrg.organizationId)
@@ -168,17 +169,17 @@ export async function runLossAnalysisAction(dealId: string): Promise<LossAnalysi
       .limit(1)
       .maybeSingle();
 
-    if (existing) {
-      await supabase.from("loss_analysis").update({ summary: a.summary, details }).eq("id", existing.id);
-    } else {
-      await supabase.from("loss_analysis").insert({
+    if (lookupError) return { ok: false, message: "Could not load the loss analysis." };
+    const { error } = existing
+      ? await supabase.from("loss_analysis").update({ summary: a.summary, details }).eq("id", existing.id).eq("organization_id", currentOrg.organizationId)
+      : await supabase.from("loss_analysis").insert({
         organization_id: currentOrg.organizationId,
         deal_id: dealId,
         reason_category: context.deal.loss_reason,
         summary: a.summary,
         details,
       });
-    }
+    if (error) return { ok: false, message: "Could not save the loss analysis." };
 
     revalidatePath(`/deals/${dealId}`);
     revalidatePath("/deals/lost-intelligence");
@@ -210,14 +211,10 @@ export async function markDealWon(dealId: string): Promise<DealActionResult> {
   if (deal.status === "lost") return { ok: false, message: "This deal was already marked Lost." };
   if (deal.status === "won") return { ok: true };
 
-  const { error } = await supabase
-    .from("deals")
-    .update({ status: "won", won_at: new Date().toISOString() })
-    .eq("id", dealId)
-    .eq("organization_id", currentOrg.organizationId);
+  const { error } = await supabase.rpc("close_deal", {
+    org: currentOrg.organizationId, deal: dealId, outcome: "won", reason: null,
+  });
   if (error) return { ok: false, message: error.message };
-
-  await supabase.from("deal_events").insert({ organization_id: currentOrg.organizationId, deal_id: dealId, event_type: "won" });
 
   revalidatePath(`/deals/${dealId}`);
   revalidatePath("/deals");
@@ -247,15 +244,11 @@ export async function markDealLost(dealId: string, lossReason: string): Promise<
   if (!deal) return { ok: false, message: "Deal not found." };
   if (deal.status === "won") return { ok: false, message: "This deal was already marked Won." };
 
-  const { error } = await supabase
-    .from("deals")
-    .update({ status: "lost", lost_at: new Date().toISOString(), loss_reason: lossReason })
-    .eq("id", dealId)
-    .eq("organization_id", currentOrg.organizationId);
+  if (deal.status === "lost") return { ok: true };
+  const { error } = await supabase.rpc("close_deal", {
+    org: currentOrg.organizationId, deal: dealId, outcome: "lost", reason: lossReason,
+  });
   if (error) return { ok: false, message: error.message };
-
-  await supabase.from("deal_events").insert({ organization_id: currentOrg.organizationId, deal_id: dealId, event_type: "lost" });
-  await supabase.from("loss_analysis").insert({ organization_id: currentOrg.organizationId, deal_id: dealId, reason_category: lossReason });
 
   revalidatePath(`/deals/${dealId}`);
   revalidatePath("/deals");

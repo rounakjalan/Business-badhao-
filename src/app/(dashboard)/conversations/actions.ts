@@ -27,7 +27,7 @@ async function loadConversationContext(conversationId: string, organizationId: s
   if (!conversation) return null;
 
   const [identity, messagesRes] = await Promise.all([
-    resolveLeadIdentity(supabase, conversation.lead_id),
+    resolveLeadIdentity(supabase, organizationId, conversation.lead_id),
     supabase
       .from("messages")
       .select("direction, sender_type, body")
@@ -178,7 +178,7 @@ export async function sendMessage(conversationId: string, formData: FormData): P
 
   if (!conversation) return { ok: false, code: "not_found", message: "Conversation not found." };
 
-  const identity = await resolveLeadIdentity(supabase, conversation.lead_id);
+  const identity = await resolveLeadIdentity(supabase, currentOrg.organizationId, conversation.lead_id);
   const recipient = conversation.channel === "email" ? identity.email : conversation.channel === "whatsapp" ? identity.phone : null;
   if (!recipient) {
     return {
@@ -335,7 +335,7 @@ export async function createDealFromConversation(conversationId: string) {
   if (existingOpenDeal) redirect(`/deals/${existingOpenDeal.id}`);
 
   const [identity, { data: lead }, { data: primaryContact }] = await Promise.all([
-    resolveLeadIdentity(supabase, conversation.lead_id),
+    resolveLeadIdentity(supabase, currentOrg.organizationId, conversation.lead_id),
     supabase.from("leads").select("campaign_id").eq("id", conversation.lead_id).eq("organization_id", currentOrg.organizationId).maybeSingle(),
     supabase.from("contacts").select("id").eq("lead_id", conversation.lead_id).eq("is_primary", true).maybeSingle(),
   ]);

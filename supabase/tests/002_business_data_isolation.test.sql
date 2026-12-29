@@ -14,7 +14,7 @@ insert into public.leads (id, organization_id, campaign_id, status)
 values ('dddddddd-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'cccccccc-0000-0000-0000-000000000001', 'new');
 
 insert into public.deals (id, organization_id, lead_id, title, status, value)
-values ('eeeeeeee-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-000000000001', 'Acme <> BigCo deal', 'open', 5000);
+values ('eeeeeeee-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-000000000001', 'Acme <> BigCo deal', 'new', 5000);
 
 insert into public.conversations (id, organization_id, lead_id, status)
 values ('ffffffff-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'dddddddd-0000-0000-0000-000000000001', 'open');
@@ -40,10 +40,8 @@ end $$;
 
 -- Bob cannot directly fetch Acme's deal by id either (not just count-based).
 do $$
-declare found record;
 begin
-  select * into found from public.deals where id = 'eeeeeeee-0000-0000-0000-000000000001';
-  if found is not null then
+  if exists (select 1 from public.deals where id = 'eeeeeeee-0000-0000-0000-000000000001') then
     raise exception 'FAIL: Bob fetched Acme''s deal by id directly';
   end if;
   raise notice 'PASS: Bob cannot fetch Acme''s deal by direct id lookup.';
@@ -57,7 +55,9 @@ begin
     values ('aaaaaaaa-0000-0000-0000-000000000001', 'Hostile insert', 'draft');
     raise exception 'FAIL: Bob should not be able to insert a campaign into Acme''s org';
   exception
-    when insufficient_privilege or others then
+    when insufficient_privilege then
+      -- A missing table grant is not proof that the row policy worked.
+      if sqlerrm not like 'new row violates row-level security policy for table %' then raise; end if;
       raise notice 'PASS: Bob was blocked from inserting into Acme''s org (%).', sqlerrm;
   end;
 end $$;
@@ -89,7 +89,9 @@ begin
     values ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'test.action');
     raise exception 'FAIL: even an owner should not be able to insert into audit_logs via the client role';
   exception
-    when insufficient_privilege or undefined_object or others then
+    when insufficient_privilege then
+      -- Client writes to audit_logs are denied at the grant boundary.
+      if sqlerrm <> 'permission denied for table audit_logs' then raise; end if;
       raise notice 'PASS: audit_logs insert correctly blocked for the authenticated role (%).', sqlerrm;
   end;
 end $$;

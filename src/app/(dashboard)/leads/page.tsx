@@ -75,7 +75,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
   }
 
   const leadIds = selected.leads.map((l) => l.id);
-  const identities = await resolveLeadIdentities(supabase, leadIds);
+  const identities = await resolveLeadIdentities(supabase, currentOrg.organizationId, leadIds);
 
   const rows = selected.leads.map((l) => ({
     id: l.id,

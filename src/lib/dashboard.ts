@@ -191,6 +191,7 @@ export async function getRecentLeads(organizationId: string, limit = 4): Promise
 
   const identities = await resolveLeadIdentities(
     supabase,
+    organizationId,
     leads.map((l) => l.id)
   );
 
@@ -277,6 +278,7 @@ export async function getRecentActivity(organizationId: string, limit = 5): Prom
 
   const leadIdentities = await resolveLeadIdentities(
     supabase,
+    organizationId,
     (leads.data ?? []).map((l) => l.id)
   );
 

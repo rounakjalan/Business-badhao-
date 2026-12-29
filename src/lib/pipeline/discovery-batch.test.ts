@@ -1,3 +1,4 @@
+import { fakeLeadRpc } from "@/lib/pipeline/testing/atomic-writes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Proves runBatchedDiscovery's own orchestration logic in isolation from the
@@ -74,7 +75,7 @@ function createFakeSupabase(tables: Tables) {
     return api;
   }
 
-  return { from: (table: string) => builder(table) } as never;
+  return { from: (table: string) => builder(table), rpc: fakeLeadRpc(tables) } as never;
 }
 
 function prospect(overrides: Partial<DiscoveredProspect> & { companyName: string }): DiscoveredProspect {

@@ -134,9 +134,7 @@ function batchRetryBackoffMs(attempt: number): number {
 /**
  * Persists one already-deduped DiscoveredProspect as a real prospects/leads
  * row, running the same contact-enrichment step every discovery path already
- * used. Returns the new lead's id and display summary, or null if either
- * insert failed (a genuine DB error, not a validation failure — the caller
- * simply moves on to the next prospect rather than losing the whole batch).
+ * used. The RPC saves both records or rolls back the entire pair.
  */
 async function persistDiscoveredProspect(
   supabase: Client,
@@ -146,7 +144,7 @@ async function persistDiscoveredProspect(
   discoverySourceName: string,
   prospect: DiscoveredProspect,
   agentRun: AgentRunHandle | null
-): Promise<{ leadId: string; summary: DiscoveredProspectSummary; instagram: ContactDiscoveryOutcome["instagram"] } | null> {
+): Promise<{ error: string } | { leadId: string; summary: DiscoveredProspectSummary; instagram: ContactDiscoveryOutcome["instagram"] } | null> {
   let contactOutcome: ContactDiscoveryOutcome;
   try {
     contactOutcome = await discoverProspectContacts({
@@ -160,57 +158,38 @@ async function persistDiscoveredProspect(
     contactOutcome = { contacts: null, status: "not_found", instagram: { attempted: false, reason: "no_handle" } };
   }
 
-  const { data: prospectRow } = await supabase
-    .from("prospects")
-    .insert({
-      organization_id: organizationId,
-      campaign_id: campaignId,
-      lead_source_id: leadSourceId,
-      company_name: prospect.companyName,
-      email: prospect.email ?? contactOutcome.contacts?.email?.value ?? null,
-      phone: prospect.phone ?? contactOutcome.contacts?.phone?.value ?? null,
-      website: prospect.website,
-      raw_data: mergeContactIntoRawData(
-        {
-          location: prospect.location,
-          industry: prospect.industry,
-          businessType: prospect.businessType,
-          matchedIcpCriteria: prospect.matchedIcpCriteria,
-          evidenceSnippet: prospect.evidenceSnippet,
-          sourceUrl: prospect.sourceUrl,
-          searchQuery: prospect.searchQuery,
-          // The real tool that found THIS candidate ("tavily" or "exa" —
-          // distinct because a specific hit may have been served by Exa's
-          // same-query fallback even though the batch-level provider is
-          // always "tavily"; see SearchHit.source/finalizeDiscoveryResult in
-          // discovery.ts). Falls back to the batch-level provider name only
-          // for a candidate somehow missing it (shouldn't happen for a real
-          // discover() result; finalizeDiscoveryResult always sets it).
-          discoverySource: prospect.sourceProvider ?? discoverySourceName,
-          discoveredAt: new Date().toISOString(),
-        },
-        contactOutcome
-      ) as unknown as Json,
-    })
-    .select("id")
-    .single();
-
-  if (!prospectRow) return null;
-
-  const { data: leadRow } = await supabase
-    .from("leads")
-    .insert({
-      organization_id: organizationId,
-      prospect_id: prospectRow.id,
-      campaign_id: campaignId,
-      lead_source_id: leadSourceId,
-      status: "new",
-      qualification_status: "pending",
-    })
-    .select("id")
-    .single();
-
-  if (!leadRow) return null;
+  const { data: leadId, error } = await supabase.rpc("save_discovered_lead", {
+    org: organizationId,
+    campaign: campaignId,
+    source_id: leadSourceId,
+    company: prospect.companyName,
+    contact_email: prospect.email ?? contactOutcome.contacts?.email?.value ?? null,
+    contact_phone: prospect.phone ?? contactOutcome.contacts?.phone?.value ?? null,
+    site: prospect.website,
+    evidence: mergeContactIntoRawData(
+      {
+        location: prospect.location,
+        industry: prospect.industry,
+        businessType: prospect.businessType,
+        matchedIcpCriteria: prospect.matchedIcpCriteria,
+        evidenceSnippet: prospect.evidenceSnippet,
+        sourceUrl: prospect.sourceUrl,
+        searchQuery: prospect.searchQuery,
+        // The real tool that found THIS candidate ("tavily" or "exa" —
+        // distinct because a specific hit may have been served by Exa's
+        // same-query fallback even though the batch-level provider is
+        // always "tavily"; see SearchHit.source/finalizeDiscoveryResult in
+        // discovery.ts). Falls back to the batch-level provider name only
+        // for a candidate somehow missing it (shouldn't happen for a real
+        // discover() result; finalizeDiscoveryResult always sets it).
+        discoverySource: prospect.sourceProvider ?? discoverySourceName,
+        discoveredAt: new Date().toISOString(),
+      },
+      contactOutcome
+    ) as unknown as Json,
+  });
+  if (error?.code === "23505") return null;
+  if (error || !leadId) return { error: "Could not save the discovered prospect and lead." };
 
   if (agentRun) {
     await recordAgentAction({
@@ -218,14 +197,14 @@ async function persistDiscoveredProspect(
       agentRunId: agentRun.id,
       actionType: "lead_discovered",
       targetEntityType: "lead",
-      targetEntityId: leadRow.id,
+      targetEntityId: leadId,
       payload: { companyName: prospect.companyName, sourceUrl: prospect.sourceUrl } as unknown as Json,
       client: supabase,
     });
   }
 
   return {
-    leadId: leadRow.id,
+    leadId,
     summary: {
       companyName: prospect.companyName,
       website: prospect.website,
@@ -416,7 +395,13 @@ export async function runBatchedDiscovery(params: BatchDiscoveryParams): Promise
       for (const prospect of newInThisBatch) {
         seenKeys.add(prospectDedupeKey(prospect));
         const persisted = await persistDiscoveredProspect(supabase, organizationId, campaignId, sourceId, provider.name, prospect, agentRun);
-        if (!persisted) continue;
+        if (!persisted) {
+          duplicatesSkipped++;
+          continue;
+        }
+        if ("error" in persisted) {
+          return { ok: false, code: "provider_error", message: persisted.error, batchesRun, queriesFailed };
+        }
         newLeadIds.push(persisted.leadId);
         createdProspects.push(persisted.summary);
         newLeadsCreated += 1;

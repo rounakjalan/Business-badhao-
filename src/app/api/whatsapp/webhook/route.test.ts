@@ -46,7 +46,7 @@ function makeAdminClient(config: { contacts?: Row[]; prospects?: Row[]; leadForP
         return Promise.resolve({ data: null, error: null });
       },
       update: (values: Row) => ({
-        eq: () => {
+        match: () => {
           updated.push({ table, values });
           return Promise.resolve({ data: null, error: null });
         },

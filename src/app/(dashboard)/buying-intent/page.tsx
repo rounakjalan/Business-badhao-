@@ -23,7 +23,7 @@ export default async function BuyingIntentPage() {
   const prospectIds = [...new Set(leadRows.map((l) => l.prospect_id).filter((id): id is string => Boolean(id)))];
 
   const [identities, prospects, conversations, deals] = await Promise.all([
-    resolveLeadIdentities(supabase, leadIds),
+    resolveLeadIdentities(supabase, currentOrg.organizationId, leadIds),
     prospectIds.length ? supabase.from("prospects").select("id, company_name").in("id", prospectIds) : Promise.resolve({ data: [] as { id: string; company_name: string | null }[] }),
     leadIds.length
       ? supabase.from("conversations").select("id, lead_id, channel, status, last_message_at, created_at").in("lead_id", leadIds)

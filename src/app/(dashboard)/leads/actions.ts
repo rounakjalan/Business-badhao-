@@ -322,7 +322,7 @@ export async function sendLeadOutreachAction(
 
   const supabase = await createClient();
 
-  const identity = await resolveLeadIdentity(supabase, leadId);
+  const identity = await resolveLeadIdentity(supabase, currentOrg.organizationId, leadId);
   if (!identity.email) {
     return { ok: false, code: "missing_email", message: "No email address is on file for this lead — add one before sending." };
   }

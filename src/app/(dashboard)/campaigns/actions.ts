@@ -116,18 +116,8 @@ export async function createCampaign(formData: FormData) {
   }
 
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  // The AI plan and ICP (if the user generated and kept them) are optional
-  // and re-validated here rather than trusted as-is — they arrived through
-  // hidden form fields, so they're still just client-supplied data at this
-  // point. Nothing is written to Supabase until this single insert, so
-  // regenerating either in the wizard (client-side state) or refreshing
-  // the page (loses in-progress wizard state, same as before this feature)
-  // can never produce duplicate campaigns or duplicate ICP rows.
-  let idealCustomerProfileId: string | null = null;
+  // Validate hidden input before saving the optional ICP and campaign together.
+  let icp: Json | null = null;
   if (icpRaw) {
     // Malformed hidden-field JSON should never abort campaign creation
     // entirely — treat it the same as no ICP having been generated.
@@ -138,43 +128,24 @@ export async function createCampaign(formData: FormData) {
       parsedIcpJson = undefined;
     }
     const icpParse = parsedIcpJson !== undefined ? IcpSchema.safeParse(parsedIcpJson) : null;
-    if (icpParse?.success) {
-      const icp = icpParse.data;
-      const { data: savedIcp } = await supabase
-        .from("ideal_customer_profiles")
-        .insert({
-          organization_id: currentOrg.organizationId,
-          name: `${name} — ICP`,
-          description: icp.targetCustomer,
-          criteria: icp,
-          created_by: user?.id ?? null,
-        })
-        .select("id")
-        .single();
-      idealCustomerProfileId = savedIcp?.id ?? null;
-    }
+    if (icpParse?.success) icp = icpParse.data;
   }
 
-  const { data: campaign, error } = await supabase
-    .from("campaigns")
-    .insert({
-      organization_id: currentOrg.organizationId,
-      ideal_customer_profile_id: idealCustomerProfileId,
-      name,
-      objective: objective || null,
-      description: description || null,
-      target_audience: targetAudience || null,
-      status: launch ? "active" : "draft",
-      created_by: user?.id ?? null,
-    })
-    .select("id")
-    .single();
+  const { data: campaignId, error } = await supabase.rpc("save_campaign_with_icp", {
+    org: currentOrg.organizationId,
+    campaign_name: name,
+    goal: objective || null,
+    description_text: description || null,
+    audience: targetAudience || null,
+    launch,
+    icp,
+  });
 
-  if (error || !campaign) {
+  if (error || !campaignId) {
     redirect(`/campaigns/create?error=${encodeURIComponent(error?.message ?? "Could not create campaign.")}`);
   }
 
-  redirect(`/campaigns/${campaign.id}`);
+  redirect(`/campaigns/${campaignId}`);
 }
 
 /**
@@ -372,6 +343,7 @@ const TOTAL_REQUEST_BUDGET_MS = 270_000;
  * the database afterward.
  */
 async function healStaleRunStatus(
+  organizationId: string,
   supabase: Awaited<ReturnType<typeof createClient>>,
   run: { id: string; status: string; started_at: string | null }
 ): Promise<string> {
@@ -381,7 +353,7 @@ async function healStaleRunStatus(
   if (Number.isNaN(startedAtMs) || Date.now() - startedAtMs <= STALE_RUN_AFTER_MS) return run.status;
 
   await completeAgentRun(
-    { id: run.id },
+    { id: run.id, organizationId },
     "failed",
     { code: "stale_run", message: "This run's serverless function never reported back (timeout, deploy, or crash) — treated as failed so discovery can run again." } as unknown as Json,
     supabase
@@ -413,7 +385,7 @@ export async function startLeadDiscoveryAction(campaignId: string): Promise<Lead
 
   // Discovery must use the campaign's actual saved ICP — never invented data.
   const icpCriteria = campaign.ideal_customer_profile_id
-    ? ((await supabase.from("ideal_customer_profiles").select("criteria").eq("id", campaign.ideal_customer_profile_id).maybeSingle()).data
+    ? ((await supabase.from("ideal_customer_profiles").select("criteria").eq("id", campaign.ideal_customer_profile_id).eq("organization_id", currentOrg.organizationId).maybeSingle()).data
         ?.criteria as Record<string, unknown> | null)
     : null;
 
@@ -446,7 +418,7 @@ export async function startLeadDiscoveryAction(campaignId: string): Promise<Lead
   const runStartedAtIso = resumableRun ? (resumableRun.startedAt ?? new Date().toISOString()) : new Date().toISOString();
 
   const agentRun: AgentRunHandle | null = resumableRun
-    ? { id: resumableRun.id }
+    ? { id: resumableRun.id, organizationId: currentOrg.organizationId }
     : await createAgentRun(currentOrg.organizationId, "lead_discovery", { campaignId, targetLeads } as unknown as Json, undefined, runStartedAtIso);
 
   if (!agentRun) {
@@ -458,7 +430,7 @@ export async function startLeadDiscoveryAction(campaignId: string): Promise<Lead
   // invocation is genuinely working on it again now, so the status should
   // say so, exactly as a brand new run's own createAgentRun already does.
   if (resumableRun && resumableRun.status !== "running") {
-    await supabase.from("agent_runs").update({ status: "running" }).eq("id", agentRun.id);
+    await supabase.from("agent_runs").update({ status: "running" }).eq("id", agentRun.id).eq("organization_id", currentOrg.organizationId);
   }
 
   // Pressing Start also starts the recurring cycle: this run marks the
@@ -876,7 +848,7 @@ export async function getLeadDiscoveryProgressAction(campaignId: string): Promis
   // the tab can offer Stop before the first manual run has ever happened.
   if (!run.data) return { ...empty, schedule };
 
-  const status = await healStaleRunStatus(supabase, run.data);
+  const status = await healStaleRunStatus(currentOrg.organizationId, supabase, run.data);
   const leads = leadRows.data ?? [];
 
   const runInput = (run.data.input ?? null) as { targetLeads?: number } | null;
@@ -1016,7 +988,7 @@ export async function getLeadDiscoveryStateAction(campaignId: string): Promise<{
   return {
     lastRun: lastRunForCampaign
       ? {
-          status: await healStaleRunStatus(supabase, lastRunForCampaign),
+          status: await healStaleRunStatus(currentOrg.organizationId, supabase, lastRunForCampaign),
           startedAt: lastRunForCampaign.started_at,
           completedAt: lastRunForCampaign.completed_at,
           output: lastRunForCampaign.output,

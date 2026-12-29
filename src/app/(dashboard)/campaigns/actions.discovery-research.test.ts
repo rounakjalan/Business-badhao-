@@ -1,3 +1,4 @@
+import { fakeLeadRpc } from "@/lib/pipeline/testing/atomic-writes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InstagramDiscoveryTool } from "@/lib/instagram-discovery/instagram-discovery-tool";
 
@@ -129,7 +130,7 @@ function createFakeSupabase(tables: Tables) {
     return api;
   }
 
-  return { from: (table: string) => builder(table) };
+  return { from: (table: string) => builder(table), rpc: fakeLeadRpc(tables) };
 }
 
 function openRouterResponse(body: unknown, model = DEFAULT_OPENROUTER_MODEL) {
@@ -235,7 +236,7 @@ function seedTables(): Tables {
         ideal_customer_profile_id: "icp-1",
       },
     ],
-    ideal_customer_profiles: [{ id: "icp-1", criteria: { location: "Pune", industry: "Web Design" } }],
+    ideal_customer_profiles: [{ id: "icp-1", organization_id: "org-1", criteria: { location: "Pune", industry: "Web Design" } }],
   };
 }
 

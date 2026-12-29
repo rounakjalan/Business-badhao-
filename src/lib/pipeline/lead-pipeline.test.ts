@@ -1,3 +1,4 @@
+import { fakeLeadRpc } from "@/lib/pipeline/testing/atomic-writes";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Proves researchLead — the single function behind both the manual "Run AI
@@ -25,7 +26,7 @@ const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 type Row = Record<string, unknown>;
 type Tables = Record<string, Row[]>;
 
-function createFakeSupabase(tables: Tables, leadUpdateLog: Record<string, unknown>[] = []) {
+function createFakeSupabase(tables: Tables, leadUpdateLog: Record<string, unknown>[] = [], rpc = fakeLeadRpc(tables, leadUpdateLog)) {
   let counter = 0;
 
   function builder(table: string) {
@@ -112,7 +113,7 @@ function createFakeSupabase(tables: Tables, leadUpdateLog: Record<string, unknow
     return api;
   }
 
-  return { from: (table: string) => builder(table) } as never;
+  return { from: (table: string) => builder(table), rpc } as never;
 }
 
 function openRouterResponse(body: unknown, model = DEFAULT_OPENROUTER_MODEL) {
@@ -161,8 +162,8 @@ function seedTables(overrides: Partial<Row> = {}): Tables {
         ...overrides,
       },
     ],
-    prospects: [{ id: "prospect-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
-    campaigns: [{ id: "campaign-1", name: "Pune Web Design Push", objective: "Find web design agencies", ideal_customer_profile_id: null }],
+    prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
+    campaigns: [{ id: "campaign-1", organization_id: "org-1", name: "Pune Web Design Push", objective: "Find web design agencies", ideal_customer_profile_id: null }],
   };
 }
 
@@ -204,6 +205,7 @@ describe("researchLead — automatic-research status tracking", () => {
     tables.prospects = [
       {
         id: "prospect-1",
+        organization_id: "org-1",
         company_name: "Bright Pixel",
         website: "brightpixel.in",
         title: null,
@@ -241,7 +243,7 @@ describe("researchLead — automatic-research status tracking", () => {
     );
 
     const tables = seedTables();
-    tables.prospects = [{ id: "prospect-1", company_name: "Bright Pixel", website: null, title: null }];
+    tables.prospects = [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: null, title: null }];
     const supabase = createFakeSupabase(tables);
 
     const result = await researchLead(supabase, "org-1", "lead-1");
@@ -274,6 +276,15 @@ describe("researchLead — automatic-research status tracking", () => {
     expect(research).toHaveLength(1);
     expect(research[0].lead_id).toBe("lead-1");
     expect(research[0].summary).toBe(VALID_RESEARCH.companySummary);
+  });
+
+  it("reports a failed research transaction and releases the research claim", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => openRouterResponse(VALID_RESEARCH)));
+    const tables = seedTables();
+    const client = createFakeSupabase(tables, [], async () => ({ error: { message: "rejected" } }));
+    expect(await researchLead(client, "org-1", "lead-1")).toMatchObject({ ok: false });
+    expect(tables.leads[0].research_status).toBe("failed");
+    expect(tables.lead_research ?? []).toHaveLength(0);
   });
 
   it("passes through 'researching' before landing on the terminal status — a page load mid-run would see it", async () => {

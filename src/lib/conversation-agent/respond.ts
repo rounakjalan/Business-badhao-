@@ -40,6 +40,7 @@ export async function respondToConversation(
     .from("conversations")
     .select("id, channel, owner, campaign_id, buying_intent")
     .eq("id", conversationId)
+    .eq("lead_id", leadId)
     .eq("organization_id", organizationId)
     .maybeSingle();
 
@@ -47,9 +48,9 @@ export async function respondToConversation(
   if (conversation.owner !== "ai") return { ok: true, replied: false, reason: "human_owned" };
 
   const [identity, messagesRes, campaignRes] = await Promise.all([
-    resolveLeadIdentity(admin, leadId),
-    admin.from("messages").select("direction, sender_type, body, subject").eq("conversation_id", conversationId).order("created_at", { ascending: true }),
-    conversation.campaign_id ? admin.from("campaigns").select("name").eq("id", conversation.campaign_id).maybeSingle() : Promise.resolve({ data: null }),
+    resolveLeadIdentity(admin, organizationId, leadId),
+    admin.from("messages").select("direction, sender_type, body, subject").eq("conversation_id", conversationId).eq("organization_id", organizationId).order("created_at", { ascending: true }),
+    conversation.campaign_id ? admin.from("campaigns").select("name").eq("id", conversation.campaign_id).eq("organization_id", organizationId).maybeSingle() : Promise.resolve({ data: null }),
   ]);
 
   const recipient = conversation.channel === "email" ? identity.email : conversation.channel === "whatsapp" ? identity.phone : null;
@@ -74,7 +75,7 @@ export async function respondToConversation(
   });
   if (intentResult.ok) {
     buyingIntent = mapIntentToBuyingIntent(intentResult.analysis.intent);
-    await admin.from("conversations").update({ intent: intentResult.analysis.intent, buying_intent: buyingIntent }).eq("id", conversationId);
+    await admin.from("conversations").update({ intent: intentResult.analysis.intent, buying_intent: buyingIntent }).eq("id", conversationId).eq("organization_id", organizationId);
     await admin.from("leads").update({ intent: intentResult.analysis.intent, buying_intent: buyingIntent }).eq("id", leadId).eq("organization_id", organizationId);
     await admin.from("conversation_events").insert({
       organization_id: organizationId,
@@ -140,7 +141,7 @@ export async function respondToConversation(
     await admin
       .from("messages")
       .update({ status: "failed", metadata: { error: sendResult.message, code: sendResult.code, recommendHandoff: replyResult.reply.recommendHandoff, handoffReason: replyResult.reply.handoffReason } as unknown as Json })
-      .eq("id", reserved.id);
+      .eq("id", reserved.id).eq("organization_id", organizationId);
     await completeAgentRun(agentRun, "failed", { reason: "send_failed", code: sendResult.code, message: sendResult.message } as unknown as Json, admin);
     return { ok: true, replied: false, reason: "send_failed" };
   }
@@ -153,9 +154,9 @@ export async function respondToConversation(
       external_id: sendResult.ok && "messageId" in sendResult ? sendResult.messageId : null,
       metadata: { recommendHandoff: replyResult.reply.recommendHandoff, handoffReason: replyResult.reply.handoffReason } as unknown as Json,
     })
-    .eq("id", reserved.id);
+    .eq("id", reserved.id).eq("organization_id", organizationId);
 
-  await admin.from("conversations").update({ last_message_at: new Date().toISOString() }).eq("id", conversationId);
+  await admin.from("conversations").update({ last_message_at: new Date().toISOString() }).eq("id", conversationId).eq("organization_id", organizationId);
 
   if (replyResult.reply.recommendHandoff) {
     await admin.from("conversation_events").insert({

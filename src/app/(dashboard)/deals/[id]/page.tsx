@@ -22,7 +22,7 @@ export default async function DealDetailPage({ params }: { params: Promise<{ id:
   if (!deal) notFound();
 
   const [identity, campaign, conversation, contact, prospect, tasks, events, lossAnalysis] = await Promise.all([
-    deal.lead_id ? resolveLeadIdentity(supabase, deal.lead_id) : Promise.resolve(null),
+    deal.lead_id ? resolveLeadIdentity(supabase, currentOrg.organizationId, deal.lead_id) : Promise.resolve(null),
     deal.campaign_id ? supabase.from("campaigns").select("name").eq("id", deal.campaign_id).maybeSingle() : Promise.resolve({ data: null }),
     // A specific conversation was recorded when this deal was created from
     // one (Create Deal on the conversation page); otherwise fall back to

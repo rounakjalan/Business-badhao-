@@ -174,7 +174,7 @@ function seedTables(overrides: Partial<Row> = {}): Tables {
       },
     ],
     contacts: [],
-    prospects: [{ id: "prospect-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null, email: null, phone: "+91 98765 43210", contact_name: null }],
+    prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null, email: null, phone: "+91 98765 43210", contact_name: null }],
     campaigns: [
       {
         id: "campaign-1",
@@ -365,7 +365,7 @@ describe("sendAutomaticWhatsAppOutreach", () => {
 
     const tables = seedTables();
     tables.leads.push({ id: "lead-2", organization_id: "org-1", status: "new", campaign_id: "campaign-1", prospect_id: "prospect-2" });
-    tables.prospects.push({ id: "prospect-2", company_name: "Bright Pixel Two", website: null, title: null, email: null, phone: "+91 98765 43210", contact_name: null });
+    tables.prospects.push({ id: "prospect-2", organization_id: "org-1", company_name: "Bright Pixel Two", website: null, title: null, email: null, phone: "+91 98765 43210", contact_name: null });
     const supabase = createFakeSupabase(tables);
 
     const r1 = await sendAutomaticWhatsAppOutreach(supabase, "org-1", "lead-1");
