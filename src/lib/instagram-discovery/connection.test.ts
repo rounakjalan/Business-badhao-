@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Exercise dormant internals with fakes. disabled.test.ts covers the real deny policy.
+vi.mock("@/lib/instagram-discovery/policy", () => ({ isBrowserDiscoveryAllowed: () => true }));
+
 // Mirrors the fake-admin-client convention used elsewhere in this codebase
 // (discovery-batch.test.ts, whatsapp/webhook/route.test.ts) — a small,
 // in-memory stand-in for the service-role Supabase client, since this

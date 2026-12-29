@@ -46,7 +46,9 @@ describe("testInstagramDiscoveryConnectionAction", () => {
     await expect(testInstagramDiscoveryConnectionAction()).rejects.toThrow("REDIRECT:");
 
     expect(createInstagramDiscoveryVerificationJob).not.toHaveBeenCalled();
-    expect(redirectTarget()).toContain("instagramDiscovery=error");
+    expect(pollInstagramDiscoveryJobResult).not.toHaveBeenCalled();
+    expect(getCurrentOrg).not.toHaveBeenCalled();
+    expect(redirectTarget()).toBe("/settings?tab=Integrations");
   });
 
   it("scopes the verification job to the caller's own organization", async () => {

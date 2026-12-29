@@ -83,6 +83,11 @@ function unauthorized() {
   return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
 }
 
+// Phase 1 containment. Resume only by reviewed release after checking campaign
+// opt-in, stale runs and backlog, recipient consent, and duplicate-send guards.
+// Re-test the schedule and reply ingestion with isolated accounts first.
+const SCHEDULED_PIPELINE_PAUSED = true;
+
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
 
@@ -95,6 +100,10 @@ export async function GET(request: Request) {
     );
   }
   if (request.headers.get("authorization") !== `Bearer ${secret}`) return unauthorized();
+
+  if (SCHEDULED_PIPELINE_PAUSED) {
+    return NextResponse.json({ ok: true, paused: true }, { headers: { "Cache-Control": "no-store" } });
+  }
 
   const supabase = createAdminClient();
   if (!supabase) {

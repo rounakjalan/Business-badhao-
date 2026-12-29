@@ -270,7 +270,7 @@ export function SettingsSections({
                 </DarkAlert>
               </div>
             ) : null}
-            {instagramDiscoveryNotice ? (
+            {instagramDiscoveryRuntimeConfigured && instagramDiscoveryNotice ? (
               <div className="mb-1">
                 <DarkAlert variant={instagramDiscoveryNotice.status === "error" ? "error" : "success"}>
                   {instagramDiscoveryNotice.status === "requested"
@@ -668,6 +668,15 @@ function InstagramDiscoveryCard({
   disconnectAction: () => void;
   testConnectionAction: () => void;
 }) {
+  if (!runtimeConfigured) {
+    return (
+      <div className="bb-stagger-item rounded-xl border border-bb-border bg-bb-navy-2 px-5 py-4">
+        <h3 className="font-semibold">Instagram browser discovery</h3>
+        <p className="mt-1 text-sm">Unavailable. Campaigns can still find leads through web search.</p>
+      </div>
+    );
+  }
+
   const hasConnection = status.status !== "not_connected";
   const canReconnect =
     status.status === "not_connected" ||

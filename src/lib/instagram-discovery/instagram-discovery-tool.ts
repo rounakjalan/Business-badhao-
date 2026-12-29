@@ -1,4 +1,5 @@
 import "server-only";
+import { isBrowserDiscoveryAllowed } from "@/lib/instagram-discovery/policy";
 import type { DiscoverySearchTool } from "@/lib/ai/agents/hermes-lead-discovery-agent";
 import type { SearchHit } from "@/lib/ai/agents/discovery";
 import { createInstagramDiscoveryJob, pollInstagramDiscoveryJobResult, type InstagramDiscoveryCandidate } from "@/lib/instagram-discovery/jobs";
@@ -37,6 +38,7 @@ export class InstagramDiscoveryTool implements DiscoverySearchTool {
   }
 
   async search(query: string): Promise<{ ok: true; results: SearchHit[] } | { ok: false; message: string }> {
+    if (!isBrowserDiscoveryAllowed()) return { ok: false, message: "Instagram browser discovery is unavailable." };
     const job = await createInstagramDiscoveryJob(this.organizationId, query);
     if (!job) {
       return { ok: false, message: "Could not dispatch an Instagram discovery job — automation isn't configured in this deployment." };

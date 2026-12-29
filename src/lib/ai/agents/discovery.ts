@@ -6,8 +6,6 @@ import { runHermesCompletion, type HermesResult } from "@/lib/ai/hermes/hermes-s
 import { DEFAULT_OPENROUTER_MODEL } from "@/lib/ai/providers/openrouter";
 import { parseAiJson } from "@/lib/ai/schema";
 import type { BusinessContext } from "@/lib/business-context";
-import { getInstagramDiscoveryConnectionStatus } from "@/lib/instagram-discovery/connection";
-import { InstagramDiscoveryTool } from "@/lib/instagram-discovery/instagram-discovery-tool";
 import type { Database } from "@/types/database.types";
 
 /**
@@ -1411,36 +1409,8 @@ export class TavilyDiscoveryProvider implements DiscoveryProvider, DiscoverySear
       };
     }
 
-    // The real orchestrator. See HermesLeadDiscoveryAgent's own doc comment
-    // (hermes-lead-discovery-agent.ts) for why this class no longer contains
-    // the plan -> search -> extract -> review -> validate sequence itself.
-    //
-    // Instagram (2026-09): a real, additive second DiscoverySearchTool — see
-    // src/lib/instagram-discovery/instagram-discovery-tool.ts — is now wired
-    // in here, but ONLY for an organization whose own Instagram discovery
-    // connection is genuinely reporting "connected" or "ready" right now.
-    // This is never constructed speculatively: a deployment with no runtime
-    // configured, or an organization that never connected, or one whose
-    // session has expired, runs exactly as before — Tavily/Exa only. The
-    // tool itself never opens a browser or talks to Instagram from inside
-    // this Vercel deployment; it dispatches one real job per query to
-    // hermes-browser-runtime (a separate process — by default one Business
-    // Badhao itself wakes on demand in its own Vercel Sandbox, see
-    // sandbox-runtime.ts; that package's own README covers running it
-    // yourself instead) and waits, bounded, for a real answer. Instagram
-    // runs ALONGSIDE Tavily for every
-    // query (additionalSearchTools, below) — never as a fallback gated on
-    // Tavily failing, and its own absence/timeout never fails a query that
-    // Tavily/Exa already answered (see HermesLeadDiscoveryAgent.runSearchProviders).
-    const additionalSearchTools: DiscoverySearchTool[] = [];
-    if (process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN) {
-      const connection = await getInstagramDiscoveryConnectionStatus(criteria.organizationId);
-      if (connection.status === "connected" || connection.status === "ready") {
-        additionalSearchTools.push(new InstagramDiscoveryTool(criteria.organizationId));
-      }
-    }
-
-    return new HermesLeadDiscoveryAgent(this, additionalSearchTools).discover(criteria, trackingClient);
+    // Manual and scheduled discovery use web search only.
+    return new HermesLeadDiscoveryAgent(this).discover(criteria, trackingClient);
   }
 }
 

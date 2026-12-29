@@ -1,4 +1,5 @@
 import "server-only";
+import { isBrowserDiscoveryAllowed } from "@/lib/instagram-discovery/policy";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -49,21 +50,14 @@ const NOT_CONNECTED: InstagramDiscoveryConnection = {
   lastVerifiedAt: null,
 };
 
-/**
- * A DEPLOYMENT-LEVEL fact — whether any external browser runtime has been
- * provisioned to report session state to this deployment at all — entirely
- * distinct from any one organization's own connection status (see this
- * module's own type above). An organization can be "authentication_required"
- * whether or not a runtime is configured; this only answers "does a runtime
- * exist that could ever move it past that."
- */
+/** Shared by all four worker routes, including requests with valid tokens. */
 export function isInstagramDiscoveryRuntimeConfigured(): boolean {
-  return Boolean(process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN);
+  return isBrowserDiscoveryAllowed() && Boolean(process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN);
 }
 
 /** Safe-to-render status only — never returns a profile reference or any credential. */
 export async function getInstagramDiscoveryConnectionStatus(organizationId: string): Promise<InstagramDiscoveryConnection> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return NOT_CONNECTED;
 
   const { data } = await admin
@@ -91,7 +85,7 @@ export async function getInstagramDiscoveryConnectionStatus(organizationId: stri
  * the durable record an operator's own runtime would later find and act on.
  */
 export async function requestInstagramDiscoveryConnection(organizationId: string, requestedBy: string): Promise<{ ok: boolean }> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return { ok: false };
 
   const { error } = await admin.from("instagram_discovery_connections").upsert(
@@ -115,7 +109,7 @@ export async function requestInstagramDiscoveryConnection(organizationId: string
 }
 
 export async function disconnectInstagramDiscoveryConnection(organizationId: string): Promise<{ ok: boolean }> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return { ok: false };
 
   const { error } = await admin.from("instagram_discovery_connections").delete().eq("organization_id", organizationId);
@@ -151,7 +145,7 @@ export type ApplyRuntimeReportResult = { ok: true } | { ok: false; code: "not_co
  * organization itself already asked for via requestInstagramDiscoveryConnection.
  */
 export async function applyInstagramDiscoveryRuntimeReport(report: InstagramDiscoveryRuntimeReport): Promise<ApplyRuntimeReportResult> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return { ok: false, code: "not_configured", message: "Automation isn't configured in this deployment." };
 
   const { data, error } = await admin
@@ -182,7 +176,7 @@ export async function applyInstagramDiscoveryRuntimeReport(report: InstagramDisc
  * hasn't confirmed is authenticated.
  */
 export async function getUsableInstagramDiscoveryProfileRef(organizationId: string): Promise<string | null> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return null;
 
   const { data } = await admin

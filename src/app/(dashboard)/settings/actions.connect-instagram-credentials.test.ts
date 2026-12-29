@@ -16,6 +16,8 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/organizations", () => ({ getCurrentOrg: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/instagram-discovery/connection", () => ({
+  // Retain the isolated credential-handling and password leak assertions behind a mocked gate.
+  isInstagramDiscoveryRuntimeConfigured: () => true,
   requestInstagramDiscoveryConnection: vi.fn(),
 }));
 vi.mock("@/lib/instagram-discovery/sandbox-runtime", () => ({

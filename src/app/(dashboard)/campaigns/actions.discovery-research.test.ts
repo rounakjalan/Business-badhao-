@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InstagramDiscoveryTool } from "@/lib/instagram-discovery/instagram-discovery-tool";
+
+vi.mock("@/lib/instagram-discovery/instagram-discovery-tool", () => ({ InstagramDiscoveryTool: vi.fn() }));
+vi.mock("@/lib/instagram-discovery/connection", () => ({ getInstagramDiscoveryConnectionStatus: async () => ({ status: "ready" }) }));
 
 // Proves the manual "Start Discovery" action (startLeadDiscoveryAction)
 // automatically researches every newly discovered lead — via the bounded
@@ -251,6 +255,7 @@ describe("startLeadDiscoveryAction — automatic AI research on manual Start Dis
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     for (const key of ENV_KEYS) {
       if (savedEnv[key] === undefined) delete process.env[key];
       else process.env[key] = savedEnv[key];
@@ -265,7 +270,9 @@ describe("startLeadDiscoveryAction — automatic AI research on manual Start Dis
     const supabase = createFakeSupabase(tables);
     vi.mocked(createClient).mockResolvedValue(supabase as never);
 
+    vi.stubEnv("INSTAGRAM_DISCOVERY_RUNTIME_TOKEN", "retired-token");
     const result = await startLeadDiscoveryAction("campaign-1");
+    expect(InstagramDiscoveryTool).not.toHaveBeenCalled();
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;

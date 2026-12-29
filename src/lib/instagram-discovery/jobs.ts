@@ -1,4 +1,5 @@
 import "server-only";
+import { isBrowserDiscoveryAllowed } from "@/lib/instagram-discovery/policy";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getUsableInstagramDiscoveryProfileRef } from "@/lib/instagram-discovery/connection";
 
@@ -67,7 +68,7 @@ type JobRow = {
 const JOB_TTL_MS = 120_000;
 
 async function insertJob(organizationId: string, criteria: JobCriteria): Promise<{ jobId: string } | null> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return null;
 
   const { data, error } = await admin
@@ -114,7 +115,7 @@ export type ClaimedInstagramDiscoveryJob =
  * timed-out rows, never a live one.
  */
 export async function reclaimStaleInstagramDiscoveryJobs(): Promise<number> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return 0;
 
   const { data } = await admin
@@ -139,7 +140,7 @@ export async function reclaimStaleInstagramDiscoveryJobs(): Promise<number> {
  * route file), so there is nothing here for an untrusted caller to spoof.
  */
 export async function claimNextInstagramDiscoveryJob(): Promise<ClaimedInstagramDiscoveryJob | null> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return null;
 
   await reclaimStaleInstagramDiscoveryJobs();
@@ -188,7 +189,7 @@ export type CompleteJobResult = { ok: true } | { ok: false; code: "not_configure
 
 /** The runtime's report of one job's real outcome (via jobs/complete's API route). Only updates a job still in `claimed` — a report for an already-completed/expired job is rejected rather than silently overwriting a result its own caller may have already given up waiting for. */
 export async function completeInstagramDiscoveryJob(input: CompleteInstagramDiscoveryJobInput): Promise<CompleteJobResult> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return { ok: false, code: "not_configured", message: "Automation isn't configured in this deployment." };
 
   const { data, error } = await admin
@@ -220,7 +221,7 @@ export async function pollInstagramDiscoveryJobResult(
   jobId: string,
   timeoutMs: number
 ): Promise<{ ok: true; candidates: InstagramDiscoveryCandidate[] } | { ok: false; message: string }> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return { ok: false, message: "Automation isn't configured in this deployment." };
 
   const deadline = Date.now() + timeoutMs;
@@ -259,7 +260,7 @@ export type InstagramDiscoveryQueueStats = {
  * 24h so this never scans the table's entire history as it grows.
  */
 export async function getInstagramDiscoveryQueueStats(): Promise<InstagramDiscoveryQueueStats | null> {
-  const admin = createAdminClient();
+  const admin = isBrowserDiscoveryAllowed() ? createAdminClient() : null;
   if (!admin) return null;
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();

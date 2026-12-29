@@ -88,15 +88,13 @@ export async function disconnectInstagramAction() {
   redirect("/settings?tab=Integrations&instagram=disconnected");
 }
 
-/**
- * The real action behind "Connect Instagram Discovery" — separate from
- * disconnectInstagramAction/the Meta Graph API OAuth flow above, which is
- * enrichment-only and unrelated to discovery (see
- * src/lib/instagram-discovery/connection.ts's own doc comment). This never
- * opens a browser itself; it only records that this organization wants a
- * connection, for an operator's own external browser runtime to pick up.
- */
+// Reject stale form submissions and direct server action requests before any side effects.
+function requireBrowserDiscovery() {
+  if (!isInstagramDiscoveryRuntimeConfigured()) redirect("/settings?tab=Integrations");
+}
+
 export async function requestInstagramDiscoveryConnectionAction() {
+  requireBrowserDiscovery();
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
 
@@ -133,6 +131,7 @@ export async function requestInstagramDiscoveryConnectionAction() {
  * login.mjs's own human-supervised flow, unaffected by this action.
  */
 export async function connectInstagramWithCredentialsAction(formData: FormData) {
+  requireBrowserDiscovery();
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
 
@@ -170,6 +169,7 @@ export async function connectInstagramWithCredentialsAction(formData: FormData) 
 }
 
 export async function disconnectInstagramDiscoveryConnectionAction() {
+  requireBrowserDiscovery();
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
 
@@ -202,16 +202,9 @@ const TEST_CONNECTION_TIMEOUT_MS = 20_000;
  * while processing the job — see hermes-browser-runtime/worker.mjs.
  */
 export async function testInstagramDiscoveryConnectionAction() {
+  requireBrowserDiscovery();
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
-
-  if (!isInstagramDiscoveryRuntimeConfigured()) {
-    redirect(
-      `/settings?tab=Integrations&instagramDiscovery=error&instagramDiscoveryMessage=${encodeURIComponent(
-        "No Instagram discovery browser runtime is configured for this deployment yet."
-      )}`
-    );
-  }
 
   const job = await createInstagramDiscoveryVerificationJob(currentOrg.organizationId);
   if (!job) {

@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Exercise dormant internals with fakes. disabled.test.ts covers the real deny policy.
+vi.mock("@/lib/instagram-discovery/policy", () => ({ isBrowserDiscoveryAllowed: () => true }));
+vi.mock("@/lib/instagram-discovery/sandbox-runtime", () => ({ wakeHermesSandboxRuntime: vi.fn(async () => {}) }));
+
 vi.mock("@/lib/instagram-discovery/jobs", () => ({
   createInstagramDiscoveryJob: vi.fn(),
   pollInstagramDiscoveryJobResult: vi.fn(),

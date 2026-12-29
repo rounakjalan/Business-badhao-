@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// This file tests exactly one thing: the GATING logic in
-// TavilyDiscoveryProvider.discover() that decides whether a real
-// InstagramDiscoveryTool is constructed and handed to HermesLeadDiscoveryAgent
-// as an additionalSearchTool — never whether Instagram discovery itself
-// "works" (that would require a real Hermes browser runtime and a real
-// Instagram account, neither of which exist in a unit test). See
-// discovery.test.ts for the pre-existing, unmodified Tavily/Exa coverage —
-// none of it should be affected by this wiring (verified by the "unaffected
-// when the runtime isn't configured" tests below).
-
+// A saved browser session must never add a provider to web discovery.
 vi.mock("@/lib/ai/hermes/hermes-service", () => ({ runHermesCompletion: vi.fn() }));
 vi.mock("@/lib/instagram-discovery/connection", () => ({ getInstagramDiscoveryConnectionStatus: vi.fn() }));
 vi.mock("@/lib/instagram-discovery/instagram-discovery-tool", () => ({ InstagramDiscoveryTool: vi.fn() }));
@@ -62,65 +53,21 @@ describe("TavilyDiscoveryProvider.discover — Instagram additionalSearchTools g
     expect(InstagramDiscoveryTool).not.toHaveBeenCalled();
   });
 
-  it("checks connection status but never constructs the tool for an organization that hasn't connected", async () => {
+  it.each(["not_connected", "connected", "ready"] as const)("ignores a %s session even with the runtime token set", async (status) => {
     process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN = "runtime-secret";
     vi.mocked(getInstagramDiscoveryConnectionStatus).mockResolvedValue({
-      status: "not_connected",
-      connectedUsername: null,
-      lastError: null,
-      requestedAt: null,
-      lastVerifiedAt: null,
+      status, connectedUsername: "biz_official", lastError: null, requestedAt: null, lastVerifiedAt: null,
     });
     queuePassthroughHermesCalls();
 
     await new TavilyDiscoveryProvider().discover(baseCriteria);
 
-    expect(getInstagramDiscoveryConnectionStatus).toHaveBeenCalledWith("org-1");
+    expect(getInstagramDiscoveryConnectionStatus).not.toHaveBeenCalled();
     expect(InstagramDiscoveryTool).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledWith("https://api.tavily.com/search", expect.anything());
   });
 
-  it("constructs a real InstagramDiscoveryTool, scoped to this organization, once its connection reports connected", async () => {
-    process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN = "runtime-secret";
-    vi.mocked(getInstagramDiscoveryConnectionStatus).mockResolvedValue({
-      status: "connected",
-      connectedUsername: "biz_official",
-      lastError: null,
-      requestedAt: null,
-      lastVerifiedAt: null,
-    });
-    const searchMock = vi.fn().mockResolvedValue({ ok: true, results: [] });
-    vi.mocked(InstagramDiscoveryTool).mockImplementation(function (this: unknown, organizationId: string) {
-      return { name: "instagram", search: searchMock, organizationId } as never;
-    } as never);
-    queuePassthroughHermesCalls();
-
-    await new TavilyDiscoveryProvider().discover(baseCriteria);
-
-    expect(InstagramDiscoveryTool).toHaveBeenCalledTimes(1);
-    expect(InstagramDiscoveryTool).toHaveBeenCalledWith("org-1");
-    expect(searchMock).toHaveBeenCalledWith("retail stores in Jaipur", expect.anything());
-  });
-
-  it("also constructs the tool when the connection reports 'ready' (an already-authenticated profile, not just a fresh login)", async () => {
-    process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN = "runtime-secret";
-    vi.mocked(getInstagramDiscoveryConnectionStatus).mockResolvedValue({
-      status: "ready",
-      connectedUsername: "biz_official",
-      lastError: null,
-      requestedAt: null,
-      lastVerifiedAt: null,
-    });
-    vi.mocked(InstagramDiscoveryTool).mockImplementation(function () {
-      return { name: "instagram", search: vi.fn().mockResolvedValue({ ok: true, results: [] }) } as never;
-    } as never);
-    queuePassthroughHermesCalls();
-
-    await new TavilyDiscoveryProvider().discover(baseCriteria);
-
-    expect(InstagramDiscoveryTool).toHaveBeenCalledTimes(1);
-  });
-
-  it("a failing/timed-out Instagram tool never fails the overall discovery run — Tavily's own results still succeed", async () => {
+  it("keeps Tavily results independent of an unavailable browser", async () => {
     process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN = "runtime-secret";
     vi.mocked(getInstagramDiscoveryConnectionStatus).mockResolvedValue({
       status: "connected",
@@ -145,6 +92,7 @@ describe("TavilyDiscoveryProvider.discover — Instagram additionalSearchTools g
 
     const result = await new TavilyDiscoveryProvider().discover(baseCriteria);
 
+    expect(InstagramDiscoveryTool).not.toHaveBeenCalled();
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error("expected ok result");
     expect(result.queriesFailed).toEqual([]);

@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InstagramDiscoveryTool } from "@/lib/instagram-discovery/instagram-discovery-tool";
+
+vi.mock("@/lib/instagram-discovery/instagram-discovery-tool", () => ({ InstagramDiscoveryTool: vi.fn() }));
+vi.mock("@/lib/instagram-discovery/connection", () => ({ getInstagramDiscoveryConnectionStatus: async () => ({ status: "ready" }) }));
 
 // This file proves automatic contact discovery is genuinely wired into the
 // REAL runDiscoveryForCampaign — not merely that discoverProspectContacts
@@ -190,6 +194,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     for (const key of ENV_KEYS) {
       if (savedEnv[key] === undefined) delete process.env[key];
       else process.env[key] = savedEnv[key];
@@ -330,7 +335,9 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
     const tables = seedTables();
     const supabase = createFakeSupabase(tables);
 
+    vi.stubEnv("INSTAGRAM_DISCOVERY_RUNTIME_TOKEN", "retired-token");
     const result = await runDiscoveryForCampaign(supabase, "org-1", "campaign-1", Date.now(), 240_000);
+    expect(InstagramDiscoveryTool).not.toHaveBeenCalled();
 
     expect(result.ran).toBe(true);
     expect(result.newLeads).toBe(2);

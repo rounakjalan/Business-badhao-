@@ -1,4 +1,5 @@
 import "server-only";
+import { isBrowserDiscoveryAllowed } from "@/lib/instagram-discovery/policy";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Sandbox } from "@vercel/sandbox";
@@ -98,7 +99,7 @@ function sandboxHostingDisabled(): boolean {
 
 /** Whether Settings should show the username/password Connect form (this Sandbox is what would actually run the login) rather than the login.mjs command hint for a self-hosted runtime. */
 export function isInstagramDiscoverySandboxHostingEnabled(): boolean {
-  return Boolean(process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN) && !sandboxHostingDisabled();
+  return isBrowserDiscoveryAllowed() && Boolean(process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN) && !sandboxHostingDisabled();
 }
 
 /**
@@ -263,7 +264,7 @@ async function startWorker(sandbox: Sandbox, runtimeToken: string): Promise<void
  */
 export async function wakeHermesSandboxRuntime(): Promise<void> {
   const runtimeToken = process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN;
-  if (!runtimeToken || sandboxHostingDisabled()) return;
+  if (!isBrowserDiscoveryAllowed() || !runtimeToken || sandboxHostingDisabled()) return;
 
   try {
     const sandbox = await ensureSandbox();
@@ -305,6 +306,7 @@ export type SandboxCredentialLoginResult = { ok: true; username: string } | { ok
  */
 export async function attemptSandboxCredentialLogin(organizationId: string, username: string, password: string): Promise<SandboxCredentialLoginResult> {
   const runtimeToken = process.env.INSTAGRAM_DISCOVERY_RUNTIME_TOKEN;
+  if (!isBrowserDiscoveryAllowed()) return { ok: false, message: "Instagram browser discovery is unavailable." };
   if (!runtimeToken) {
     return { ok: false, message: "No Instagram discovery browser runtime is configured for this deployment yet." };
   }
