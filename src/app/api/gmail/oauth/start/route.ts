@@ -1,3 +1,4 @@
+import { canManageAutomation } from "@/lib/automation-authority";
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
@@ -12,6 +13,7 @@ const STATE_COOKIE = "gmail_oauth_state";
 export async function GET(request: Request) {
   const { origin } = new URL(request.url);
   const currentOrg = await getCurrentOrg();
+  if (currentOrg && !canManageAutomation(currentOrg)) return new NextResponse("Owner or admin required", { status: 403 });
   if (!currentOrg) {
     return NextResponse.redirect(`${origin}/login`);
   }

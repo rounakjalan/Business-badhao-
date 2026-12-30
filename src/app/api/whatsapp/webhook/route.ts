@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { inboundTime, recordRefusal } from "@/lib/communication-safety";
 import { respondToConversation } from "@/lib/conversation-agent/respond";
 import { getWhatsAppAppSecret, getWhatsAppWebhookVerifyToken, isWhatsAppWebhookConfigured } from "@/lib/whatsapp/config";
 import { normalizePhoneNumber } from "@/lib/whatsapp/phone";
@@ -37,6 +38,7 @@ type WhatsAppMessage = {
   from: string;
   id: string;
   type: string;
+  timestamp?: string;
   text?: { body: string };
 };
 
@@ -130,6 +132,8 @@ export async function POST(request: Request) {
         const { data: existing } = await admin.from("messages").select("id").eq("organization_id", account.organizationId).eq("external_id", message.id).maybeSingle();
         if (existing) continue;
 
+        const refusal = await recordRefusal(account.organizationId, "whatsapp", message.from, message.id, message.text?.body ?? "");
+        if (refusal === "error") return NextResponse.json({ error: "Withdrawal storage failed" }, { status: 503 });
         const leadId = await findLeadByPhone(admin, account.organizationId, message.from);
         if (!leadId) continue; // Unknown sender — never fabricate a lead association.
 
@@ -142,6 +146,7 @@ export async function POST(request: Request) {
         // so the thread stays complete without fabricating content.
         const body = message.type === "text" ? (message.text?.body ?? "") : `[Received a ${message.type} message — not yet supported]`;
 
+        const inboundAt = refusal === "continue" && message.type === "text" && body.trim() ? inboundTime(Number(message.timestamp) * 1000) : null;
         const { error: insertError } = await admin.from("messages").insert({
           organization_id: account.organizationId,
           conversation_id: conversation.conversationId,
@@ -152,16 +157,18 @@ export async function POST(request: Request) {
           body,
           from_address: message.from,
           external_id: message.id,
+          inbound_at: inboundAt,
           metadata: { whatsappMessageType: message.type } as unknown as Json,
         });
 
+        if (insertError?.code === "23505") continue;
         if (insertError) return NextResponse.json({ error: "Message storage failed" }, { status: 503 });
         const { error: updateError } = await admin.from("conversations").update({ last_message_at: new Date().toISOString(), status: "open" })
           .match({ id: conversation.conversationId, organization_id: account.organizationId });
         if (updateError) return NextResponse.json({ error: "Conversation update failed" }, { status: 503 });
 
-        if (message.type === "text") {
-          await respondToConversation(admin, { organizationId: account.organizationId, conversationId: conversation.conversationId, leadId });
+        if (inboundAt) {
+          await respondToConversation(admin, { event: message.id, organizationId: account.organizationId, conversationId: conversation.conversationId, leadId });
         }
       }
     }

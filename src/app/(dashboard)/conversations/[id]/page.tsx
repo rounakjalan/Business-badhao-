@@ -36,6 +36,8 @@ export default async function ConversationDetailPage({ params }: { params: Promi
       conversation={conversation}
       contactName={identity.name}
       contactEmail={identity.email}
+      recipient={conversation.channel === "email" ? identity.email : identity.phone}
+      canResume={["admin", "owner"].includes(currentOrg.role)}
       leadScore={lead.data?.current_score ?? null}
       messages={messages.data ?? []}
       buyingIntentHistory={buyingIntentHistory}

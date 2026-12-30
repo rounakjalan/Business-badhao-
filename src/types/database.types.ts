@@ -16,6 +16,12 @@ export type OrgRole = "owner" | "admin" | "member";
 export interface Database {
   public: {
     Tables: {
+      communication_permissions: {
+        Row: { organization_id: string; channel: string; recipient: string; state: string; recorded_at: string };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       organizations: {
         Row: {
           id: string;
@@ -176,6 +182,8 @@ export interface Database {
           discovery_last_run_at: string | null;
           discovery_last_error: string | null;
           whatsapp_auto_outreach_enabled: boolean;
+          acquisition_authorized: boolean;
+          whatsapp_authorized: boolean;
           created_by: string | null;
           created_at: string;
           updated_at: string;
@@ -195,6 +203,8 @@ export interface Database {
           discovery_last_run_at?: string | null;
           discovery_last_error?: string | null;
           whatsapp_auto_outreach_enabled?: boolean;
+          acquisition_authorized?: boolean;
+          whatsapp_authorized?: boolean;
           created_by?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -214,6 +224,8 @@ export interface Database {
           discovery_last_run_at?: string | null;
           discovery_last_error?: string | null;
           whatsapp_auto_outreach_enabled?: boolean;
+          acquisition_authorized?: boolean;
+          whatsapp_authorized?: boolean;
           created_by?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -498,6 +510,7 @@ export interface Database {
           channel: "email" | "sms" | "whatsapp" | "instagram" | "linkedin" | "phone" | "web_chat" | "other";
           status: "open" | "pending" | "resolved" | "closed";
           intent: string | null;
+          ownership_version: number;
           owner: "ai" | "human";
           buying_intent: "low" | "medium" | "high" | null;
           last_message_at: string | null;
@@ -550,6 +563,7 @@ export interface Database {
           from_address: string | null;
           external_id: string | null;
           status: "sent" | "failed" | null;
+          inbound_at: string | null;
           send_idempotency_key: string | null;
           metadata: Json;
           created_at: string;
@@ -569,6 +583,7 @@ export interface Database {
           from_address?: string | null;
           external_id?: string | null;
           status?: "sent" | "failed" | null;
+          inbound_at?: string | null;
           send_idempotency_key?: string | null;
           metadata?: Json;
           created_at?: string;
@@ -588,6 +603,7 @@ export interface Database {
           from_address?: string | null;
           external_id?: string | null;
           status?: "sent" | "failed" | null;
+          inbound_at?: string | null;
           send_idempotency_key?: string | null;
           metadata?: Json;
           created_at?: string;
@@ -1443,6 +1459,7 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      communication_guard: { Args: { request: Json }; Returns: string };
       save_campaign_with_icp: {
         Args: { org: string; campaign_name: string; goal: string | null; description_text: string | null; audience: string | null; launch: boolean; icp: Json | null };
         Returns: string;

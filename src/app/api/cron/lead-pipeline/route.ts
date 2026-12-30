@@ -27,14 +27,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * rate is therefore the resolution of the cycle, not its frequency: raising
  * it would not make any one campaign search more often.
  *
- * It also removes the clicking, in both directions:
- * - On the campaign side: a campaign only needs a saved ICP to be reachable.
- *   findEligibleCampaigns auto-launches a draft or planning campaign that
- *   already has one, since the ICP — not the status — is what actually
- *   determines whether there is anything to go find.
- * - On the lead side: leads left unresearched because a run hit its time
- *   budget, or whose research failed, are picked up automatically instead of
- *   waiting for someone to open each one and press two buttons.
+ * Only explicitly authorized, active campaigns can enter the pipeline.
+ * The global pause below still takes precedence over campaign settings.
  *
  * Order: finish the existing backlog before discovering anything new, so a
  * campaign with a long backlog can't have that work crowded out by fresh

@@ -35,6 +35,7 @@ const SEND_ERROR_LABELS: Record<string, string> = {
 const TABS = ["Overview", "Company", "Research", "Conversations", "Tasks", "Deals", "Notes"] as const;
 
 type Lead = {
+  campaign_id: string | null;
   id: string;
   status: string;
   qualification_status: string;
@@ -174,7 +175,7 @@ export function LeadDetailTabs({
     setSendResult(null);
     startSendTransition(async () => {
       const idempotencyKey = crypto.randomUUID();
-      const result = await sendLeadOutreachAction(lead.id, { subject: editedSubject, body: editedBody, idempotencyKey });
+      const result = await sendLeadOutreachAction(lead.id, { subject: editedSubject, body: editedBody, approvedTo: recipientEmail, campaign: lead.campaign_id, idempotencyKey });
       setSendResult(result);
       if (result.ok) {
         setOutreachDraft(null);
@@ -397,7 +398,7 @@ export function LeadDetailTabs({
                         disabled={sendPending || !recipientEmail || !gmailStatus.connected || !editedBody.trim()}
                         onClick={sendOutreach}
                       >
-                        {sendPending ? "Sending…" : "Send"}
+                        {sendPending ? "Sending…" : "Approve and send once"}
                       </DashButton>
                       <DashButton variant="outline" disabled={aiPending || sendPending} onClick={() => runOutreach("email")}>
                         {aiPending ? "Regenerating…" : "Regenerate"}

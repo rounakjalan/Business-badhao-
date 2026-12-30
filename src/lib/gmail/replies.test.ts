@@ -13,7 +13,18 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getLastHistoryId, getValidAccessToken, setLastHistoryId } from "@/lib/gmail/tokens";
 import { ensureConversation } from "@/lib/outreach/conversation";
 import { respondToConversation } from "@/lib/conversation-agent/respond";
-import { checkForReplies, checkRepliesForAllConnectedOrganizations, extractEmailAddress, extractPlainTextBody } from "@/lib/gmail/replies";
+import { checkForReplies, checkRepliesForAllConnectedOrganizations, extractEmailAddress, extractPlainTextBody, trustedReplySender } from "@/lib/gmail/replies";
+
+it("rejects ambiguous senders, automated mail and missing or mismatched sender authentication", () => {
+  const sender = "person@example.test";
+  const from = { name: "From", value: sender };
+  const auth = { name: "Authentication-Results", value: "mx.google.com; dmarc=pass header.from=example.test" };
+  expect(trustedReplySender([from, auth], sender)).toBe(true);
+  expect(trustedReplySender([from], sender)).toBe(false);
+  expect(trustedReplySender([from, from, auth], sender)).toBe(false);
+  expect(trustedReplySender([from, auth, { name: "Auto-Submitted", value: "auto-replied" }], sender)).toBe(false);
+  expect(trustedReplySender([from, { ...auth, value: auth.value + ".invalid" }], sender)).toBe(false);
+});
 
 describe("extractEmailAddress", () => {
   it("pulls the address out of a display-name header", () => {
@@ -166,6 +177,7 @@ describe("checkForReplies", () => {
         status: 200,
         body: {
           id: "gm-1",
+          internalDate: String(Date.now() - 1000),
           threadId: "thread-1",
           payload: {
             headers: [
@@ -199,15 +211,16 @@ describe("checkForReplies", () => {
         status: 200,
         body: {
           id: "gm-1",
+          internalDate: String(Date.now() - 1000),
           threadId: "thread-1",
-          payload: { headers: [{ name: "From", value: "priya@example.com" }], mimeType: "text/plain", body: { data: Buffer.from("Tell me more").toString("base64") } },
+          payload: { headers: [{ name: "From", value: "priya@example.com" }, { name: "Authentication-Results", value: "mx.google.com; dmarc=pass header.from=example.com" }], mimeType: "text/plain", body: { data: Buffer.from("Tell me more").toString("base64") } },
         },
       },
     });
 
     await checkForReplies("org-1");
 
-    expect(respondToConversation).toHaveBeenCalledWith(expect.anything(), { organizationId: "org-1", conversationId: "conv-1", leadId: "lead-1" });
+    expect(respondToConversation).toHaveBeenCalledWith(expect.anything(), { event: "gm-1", organizationId: "org-1", conversationId: "conv-1", leadId: "lead-1" });
   });
 
   it("still records the inbound message even when the AI conversation agent does not reply (e.g. the conversation is human-owned)", async () => {
@@ -225,8 +238,9 @@ describe("checkForReplies", () => {
         status: 200,
         body: {
           id: "gm-1",
+          internalDate: String(Date.now() - 1000),
           threadId: "thread-1",
-          payload: { headers: [{ name: "From", value: "priya@example.com" }], mimeType: "text/plain", body: { data: Buffer.from("Tell me more").toString("base64") } },
+          payload: { headers: [{ name: "From", value: "priya@example.com" }, { name: "Authentication-Results", value: "mx.google.com; dmarc=pass header.from=example.com" }], mimeType: "text/plain", body: { data: Buffer.from("Tell me more").toString("base64") } },
         },
       },
     });

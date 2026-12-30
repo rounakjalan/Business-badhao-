@@ -1,5 +1,7 @@
 "use server";
 
+import { canManageAutomation } from "@/lib/automation-authority";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { runCampaignPlanner, type CampaignPlan, type CampaignPlannerResult } from "@/lib/ai/agents/campaign-planner";
@@ -116,6 +118,7 @@ export async function createCampaign(formData: FormData) {
   }
 
   const supabase = await createClient();
+  if (launch && !canManageAutomation(currentOrg)) redirect("/campaigns/create?error=Admin+required+to+launch");
   // Validate hidden input before saving the optional ICP and campaign together.
   let icp: Json | null = null;
   if (icpRaw) {
@@ -162,6 +165,7 @@ export async function updateCampaignStatus(
   status: TablesUpdate<"campaigns">["status"]
 ): Promise<UpdateCampaignResult> {
   const currentOrg = await getCurrentOrg();
+  if (!canManageAutomation(currentOrg)) return { ok: false, message: "Only owners and admins can change automation." };
   if (!currentOrg) {
     return { ok: false, message: "Sign in to a workspace to change this campaign." };
   }
@@ -169,7 +173,7 @@ export async function updateCampaignStatus(
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("campaigns")
-    .update({ status })
+    .update({ status, acquisition_authorized: status === "active" })
     .eq("id", campaignId)
     .eq("organization_id", currentOrg.organizationId)
     .select("id")
@@ -366,21 +370,25 @@ export async function startLeadDiscoveryAction(campaignId: string): Promise<Lead
   // extraction have already spent ~45s by the time the loop starts.
   const startedAtMs = Date.now();
   const currentOrg = await getCurrentOrg();
-  if (!currentOrg) {
-    return { ok: false, code: "unauthorized", message: "Sign in to a workspace to run lead discovery." };
+  if (!canManageAutomation(currentOrg)) {
+    return { ok: false, code: "unauthorized", message: "Only owners and admins can start discovery." };
   }
 
   const supabase = await createClient();
 
   const { data: campaign } = await supabase
     .from("campaigns")
-    .select("id, name, objective, ideal_customer_profile_id")
+    .select("id, name, objective, ideal_customer_profile_id, status, discovery_state, acquisition_authorized")
     .eq("id", campaignId)
     .eq("organization_id", currentOrg.organizationId)
     .maybeSingle();
 
   if (!campaign) {
     return { ok: false, code: "unauthorized", message: "Campaign not found." };
+  }
+
+  if (campaign.status !== "active" || !campaign.acquisition_authorized || campaign.discovery_state === "stopped") {
+    return { ok: false, code: "unauthorized", message: "Activate the campaign and resume discovery first." };
   }
 
   // Discovery must use the campaign's actual saved ICP — never invented data.
@@ -437,7 +445,9 @@ export async function startLeadDiscoveryAction(campaignId: string): Promise<Lead
   // campaign as running, and whatever it finds (or fails on) books the next
   // run about an hour out. A user who only ever presses the button once still
   // gets exactly the run they asked for — the schedule is what happens after.
-  await markDiscoveryRunning(supabase, campaignId, currentOrg.organizationId);
+  if (!(await markDiscoveryRunning(supabase, campaignId, currentOrg.organizationId))) {
+    return { ok: false, code: "unauthorized", message: "Discovery is no longer authorized." };
+  }
 
   const businessContext = await getBusinessContext(currentOrg.organizationId);
 
@@ -451,7 +461,7 @@ export async function startLeadDiscoveryAction(campaignId: string): Promise<Lead
   // finished run or from THIS SAME run being resumed — so a fresh Start
   // Discovery press also makes progress on those, not just what it
   // discovers this time.
-  const pool = createLeadWorkerPool({ supabase, organizationId: currentOrg.organizationId, startedAtMs, budgetMs: TOTAL_REQUEST_BUDGET_MS });
+  const pool = createLeadWorkerPool({ supabase, campaignId, organizationId: currentOrg.organizationId, startedAtMs, budgetMs: TOTAL_REQUEST_BUDGET_MS });
   const { data: backlogLeads } = await supabase
     .from("leads")
     .select("id")
@@ -698,6 +708,7 @@ function toScheduleView(schedule: CampaignDiscoverySchedule): DiscoveryScheduleV
  */
 export async function stopLeadDiscoveryAction(campaignId: string): Promise<DiscoveryControlResult> {
   const currentOrg = await getCurrentOrg();
+  if (!canManageAutomation(currentOrg)) return { ok: false, message: "Only owners and admins can change automation." };
   if (!currentOrg) return { ok: false, message: "Sign in to a workspace to change discovery." };
 
   const supabase = await createClient();
@@ -713,6 +724,7 @@ export async function stopLeadDiscoveryAction(campaignId: string): Promise<Disco
 /** Resume Discovery. Books the campaign as due now, so the next sweep picks it up. */
 export async function resumeLeadDiscoveryAction(campaignId: string): Promise<DiscoveryControlResult> {
   const currentOrg = await getCurrentOrg();
+  if (!canManageAutomation(currentOrg)) return { ok: false, message: "Only owners and admins can change automation." };
   if (!currentOrg) return { ok: false, message: "Sign in to a workspace to change discovery." };
 
   const supabase = await createClient();
@@ -737,16 +749,15 @@ export type ToggleWhatsAppAutoOutreachResult = { ok: true; enabled: boolean } | 
  */
 export async function toggleWhatsAppAutoOutreachAction(campaignId: string, enabled: boolean): Promise<ToggleWhatsAppAutoOutreachResult> {
   const currentOrg = await getCurrentOrg();
+  if (!canManageAutomation(currentOrg)) return { ok: false, message: "Only owners and admins can change automation." };
   if (!currentOrg) return { ok: false, message: "Sign in to a workspace to change this." };
 
   const supabase = await createClient();
-  const { error } = await supabase
-    .from("campaigns")
-    .update({ whatsapp_auto_outreach_enabled: enabled })
-    .eq("id", campaignId)
-    .eq("organization_id", currentOrg.organizationId);
-
-  if (error) return { ok: false, message: error.message };
+  if (typeof enabled !== "boolean") return { ok: false, message: "Choose an explicit preference." };
+  const { data, error } = await supabase.from("campaigns")
+    .update({ whatsapp_auto_outreach_enabled: enabled, whatsapp_authorized: enabled })
+    .eq("id", campaignId).eq("organization_id", currentOrg.organizationId).select("id").maybeSingle();
+  if (error || !data) return { ok: false, message: "Could not save campaign authorization." };
 
   revalidatePath(`/campaigns/${campaignId}`);
   return { ok: true, enabled };

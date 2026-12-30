@@ -1,4 +1,5 @@
 import "server-only";
+import { checkCommunication } from "@/lib/communication-safety";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateOutreach } from "@/lib/ai/agents/outreach";
 import { runProspectResearch, ProspectResearchSchema, type ProspectResearch, type ProspectResearchResult } from "@/lib/ai/agents/prospect-research";
@@ -258,6 +259,7 @@ type OutreachSkipReason =
   | "already_contacted"
   | "already_sent"
   | "max_attempts_reached"
+  | "blocked"
   | "generation_failed"
   | WhatsAppIneligibleReason;
 
@@ -279,10 +281,8 @@ export type AutomaticOutreachResult =
  * Idempotency: leads.status flips to 'contacted' only once Meta has
  * actually confirmed the send (a real message id back), never merely on
  * attempting — so a lead is safe to pass to this function on every
- * scheduled sweep indefinitely. A prior attempt that failed leaves status
- * exactly as it was, so a later sweep retries it automatically, bounded by
- * MAX_AUTOMATIC_WHATSAPP_ATTEMPTS recorded failed messages rather than
- * retrying forever.
+ * scheduled sweep. Only confirmed declines are retryable, bounded by
+ * MAX_AUTOMATIC_WHATSAPP_ATTEMPTS. The dispatch receipt holds unknown outcomes.
  */
 export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizationId: string, leadId: string): Promise<AutomaticOutreachResult> {
   const { data: lead } = await supabase.from("leads").select("id, status, campaign_id").eq("id", leadId).eq("organization_id", organizationId).maybeSingle();
@@ -292,7 +292,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
 
   const campaignRow = lead.campaign_id
     ? (
-        await supabase.from("campaigns").select("whatsapp_auto_outreach_enabled").eq("id", lead.campaign_id).eq("organization_id", organizationId).maybeSingle()
+        await supabase.from("campaigns").select("whatsapp_auto_outreach_enabled, whatsapp_authorized, acquisition_authorized, status").eq("id", lead.campaign_id).eq("organization_id", organizationId).maybeSingle()
       ).data
     : null;
 
@@ -301,7 +301,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
   const gmailStatus = await getGmailConnectionStatus(organizationId);
 
   const decision = selectOutreachChannel({
-    whatsappEnabledForCampaign: campaignRow?.whatsapp_auto_outreach_enabled ?? true,
+    whatsappEnabledForCampaign: Boolean(campaignRow?.whatsapp_auto_outreach_enabled && campaignRow.whatsapp_authorized && campaignRow.acquisition_authorized && campaignRow.status === "active"),
     whatsappConnected: whatsappConfig.connected,
     whatsappTemplateConfigured: Boolean(whatsappConfig.templateName),
     phone: identity.phone,
@@ -336,6 +336,17 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
     return { attempted: false, channel: "none", reason: "max_attempts_reached" };
   }
 
+  if (!lead.campaign_id) return { attempted: false, channel: "none", reason: "blocked" };
+  const conversation = await ensureConversation(supabase, organizationId, leadId, "whatsapp");
+  if (!conversation.ok) return { attempted: false, channel: "none", reason: "blocked" };
+  const conversationId = conversation.conversationId;
+  const { data: thread } = await supabase.from("conversations").select("ownership_version")
+    .eq("organization_id", organizationId).eq("id", conversationId).maybeSingle();
+  if (!thread) return { attempted: false, channel: "none", reason: "blocked" };
+  const intent = { kind: "template", org: organizationId, conversation: conversationId, lead: leadId,
+    channel: "whatsapp", recipient: phone, campaign: lead.campaign_id, version: thread.ownership_version } as const;
+  if (await checkCommunication(intent)) return { attempted: false, channel: "none", reason: "blocked" };
+
   const context = await loadLeadContext(supabase, leadId, organizationId);
   if (!context) return { attempted: false, channel: "none", reason: "not_found" };
 
@@ -368,8 +379,6 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
     return { attempted: false, channel: "none", reason: "generation_failed" };
   }
 
-  const conversation = await ensureConversation(supabase, organizationId, leadId, "whatsapp");
-  const conversationId = conversation.ok ? conversation.conversationId : null;
 
   // Reserved before the real send, same pattern as sendLeadOutreachAction —
   // the row exists (with an honest status) regardless of what happens next,
@@ -386,6 +395,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
       sender_type: "agent",
       body: draft.draft.message,
       to_address: phone,
+      // Attempt identifier only. The SQL claim keys initial outreach by lead and destination.
       send_idempotency_key: crypto.randomUUID(),
       metadata: { automationKind: "initial_outreach", aiDrafted: true, templateName: whatsappConfig.templateName } as unknown as Json,
     })
@@ -398,6 +408,7 @@ export async function sendAutomaticWhatsAppOutreach(supabase: Client, organizati
   }
 
   const sendResult = await sendWhatsAppTemplateMessage({
+    dispatch: { ...intent, attempt: reserved.id },
     organizationId,
     to: phone,
     templateName: whatsappConfig.templateName as string,

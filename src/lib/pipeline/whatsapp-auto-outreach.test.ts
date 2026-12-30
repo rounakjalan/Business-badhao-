@@ -1,3 +1,4 @@
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: async () => ({ data: "ok" }) }) }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Proves sendAutomaticWhatsAppOutreach — the function finishPendingLeads
@@ -182,7 +183,7 @@ function seedTables(overrides: Partial<Row> = {}): Tables {
         name: "Pune Web Design Push",
         objective: "Find web design agencies",
         ideal_customer_profile_id: null,
-        whatsapp_auto_outreach_enabled: true,
+        whatsapp_auto_outreach_enabled: true, acquisition_authorized: true, whatsapp_authorized: true, status: "active",
       },
     ],
     messages: [],
@@ -312,14 +313,14 @@ describe("sendAutomaticWhatsAppOutreach", () => {
     expect(lead.status).toBe("new");
   });
 
-  it("retry after a prior failure: a later sweep succeeds and the lead ends up with exactly one failed and one sent message, never two sent", async () => {
+  it("retry after an explicit rate-limit rejection: a later sweep succeeds and the lead ends up with exactly one failed and one sent message, never two sent", async () => {
     vi.mocked(getWhatsAppAutomationConfig).mockResolvedValue(CONNECTED_WITH_TEMPLATE);
     vi.mocked(getWhatsAppCredentials).mockResolvedValue(VALID_CREDENTIALS);
 
     const tables = seedTables();
     const supabase = createFakeSupabase(tables);
 
-    stubOutreachAndSend({ status: 500, body: { error: { message: "temporary", code: 1 } } });
+    stubOutreachAndSend({ status: 429, body: { error: { message: "temporary", code: 1 } } });
     const firstAttempt = await sendAutomaticWhatsAppOutreach(supabase, "org-1", "lead-1");
     expect(firstAttempt).toMatchObject({ attempted: true, ok: false });
 

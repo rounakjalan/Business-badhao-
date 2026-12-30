@@ -22,7 +22,7 @@ type Client = SupabaseClient<Database>;
 export type PipelineRunSummary = {
   startedAt: string;
   campaignsConsidered: number;
-  /** Draft/planning campaigns that already had a real ICP, flipped to active so the pipeline could reach them without a manual Launch click. */
+  /** Retained for compatibility. The scheduler has no activation authority. */
   autoLaunched: string[];
   leadsFinished: number;
   leadsFailed: number;
@@ -64,29 +64,12 @@ export type EligibleCampaign = {
   discoverySkipReason: "stopped" | "not_due" | null;
 };
 
-/**
- * Finds every campaign the scheduled pipeline should touch this run, and
- * launches the ones that are only sitting in "draft"/"planning" because
- * nobody has clicked Launch yet.
- *
- * createCampaign saves the ICP the moment it is generated, regardless of
- * whether the user chose "Save draft" or "Launch" — so a draft can already
- * hold a complete, human-reviewed ICP with nothing left to decide. Leaving
- * it there meant the pipeline could never reach it without a manual click,
- * which is exactly the gap between the campaign and lead spaces this closes.
- * A campaign is never auto-launched without a usable ICP: that would just
- * flip its status and immediately do nothing, since ICP-less campaigns are
- * still correctly skipped downstream.
- *
- * "active" campaigns are included unchanged — auto-launch only ever moves a
- * campaign toward active, never away from it, so pausing one still switches
- * its automation off exactly as it does everywhere else in the app.
- */
+/** A saved profile never grants permission to run. */
 export async function findEligibleCampaigns(supabase: Client): Promise<EligibleCampaign[]> {
   const { data: campaigns } = await supabase
     .from("campaigns")
     .select("id, organization_id, status, ideal_customer_profile_id, discovery_state, discovery_next_run_at, discovery_last_run_at")
-    .in("status", ["active", "draft", "planning"])
+    .eq("status", "active").eq("acquisition_authorized", true)
     .not("ideal_customer_profile_id", "is", null);
 
   if (!campaigns || campaigns.length === 0) return [];
@@ -103,13 +86,7 @@ export async function findEligibleCampaigns(supabase: Client): Promise<EligibleC
     const discoveryDue = isDiscoveryDue(campaign);
     const discoverySkipReason = discoveryDue ? null : campaign.discovery_state === "stopped" ? "stopped" : "not_due";
 
-    if (campaign.status !== "active") {
-      const { error } = await supabase.from("campaigns").update({ status: "active" }).eq("id", campaign.id).eq("organization_id", campaign.organization_id);
-      if (error) continue; // Leave it for next run rather than processing a campaign still shown as draft.
-      eligible.push({ id: campaign.id, organizationId: campaign.organization_id, wasAutoLaunched: true, discoveryDue, discoverySkipReason });
-    } else {
-      eligible.push({ id: campaign.id, organizationId: campaign.organization_id, wasAutoLaunched: false, discoveryDue, discoverySkipReason });
-    }
+    eligible.push({ id: campaign.id, organizationId: campaign.organization_id, wasAutoLaunched: false, discoveryDue, discoverySkipReason });
   }
 
   return eligible;
@@ -180,7 +157,9 @@ export async function finishPendingLeads(
   maxLeads: number = MAX_LEADS_FINISHED_PER_CAMPAIGN,
   concurrency?: number
 ): Promise<{ finished: number; failed: number; outreach: OutreachSweepSummary }> {
-  const { data: pending } = await supabase
+  const { data: active } = await supabase.from("campaigns").select("id").eq("id", campaignId)
+    .eq("organization_id", organizationId).eq("status", "active").eq("acquisition_authorized", true).maybeSingle();
+  const { data: pending } = active ? await supabase
     .from("leads")
     .select("id")
     .eq("organization_id", organizationId)
@@ -189,9 +168,9 @@ export async function finishPendingLeads(
     .neq("research_status", "failed")
     .neq("research_status", "researching")
     .order("created_at", { ascending: true })
-    .limit(maxLeads);
+    .limit(maxLeads) : { data: [] };
 
-  const pool = createLeadWorkerPool({ supabase, organizationId, startedAtMs, budgetMs, concurrency });
+  const pool = createLeadWorkerPool({ supabase, campaignId, organizationId, startedAtMs, budgetMs, concurrency });
   for (const lead of pending ?? []) pool.enqueue(lead.id);
   await pool.drain();
 
@@ -225,6 +204,7 @@ export async function runDiscoveryForCampaign(
   const { data: campaign } = await supabase
     .from("campaigns")
     .select("id, name, objective, ideal_customer_profile_id")
+    .eq("status", "active").eq("acquisition_authorized", true).neq("discovery_state", "stopped")
     .eq("id", campaignId)
     .eq("organization_id", organizationId)
     .maybeSingle();
@@ -272,7 +252,7 @@ export async function runDiscoveryForCampaign(
     await supabase.from("agent_runs").update({ status: "running" }).eq("id", agentRun.id).eq("organization_id", organizationId);
   }
 
-  await markDiscoveryRunning(supabase, campaignId, organizationId);
+  if (!(await markDiscoveryRunning(supabase, campaignId, organizationId))) return { ran: false, newLeads: 0, reason: "not_authorized" };
 
   // Without the explicit client this returns empty Business Knowledge under
   // row-level security, silently ungrounding the whole run.
@@ -293,7 +273,7 @@ export async function runDiscoveryForCampaign(
   // separate slice of it: the two are no longer sequential phases
   // competing for one budget, but concurrent workloads against one shared
   // deadline.
-  const pool = createLeadWorkerPool({ supabase, organizationId, startedAtMs, budgetMs });
+  const pool = createLeadWorkerPool({ supabase, campaignId, organizationId, startedAtMs, budgetMs });
 
   // How many MORE genuinely new leads this run still needs — from the
   // database, never an in-memory counter — so a resumed invocation asks for

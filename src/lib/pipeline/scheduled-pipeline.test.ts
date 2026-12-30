@@ -215,7 +215,19 @@ it("does not activate a draft using another workspace's ICP even with an adminis
   expect(await findEligibleCampaigns(createFakeSupabase(tables))).toEqual([]);
   expect(tables.campaigns[0].status).toBe("draft");
   tables.ideal_customer_profiles[0].organization_id = "a";
-  expect(await findEligibleCampaigns(createFakeSupabase(tables))).toMatchObject([{ id: "draft", organizationId: "a", wasAutoLaunched: true }]);
+  for (const status of ["draft", "planning", "paused", "active"]) {
+    tables.campaigns[0].status = status;
+    expect(await findEligibleCampaigns(createFakeSupabase(tables))).toEqual([]);
+    expect(tables.campaigns[0].status).toBe(status);
+  }
+  tables.campaigns[0].acquisition_authorized = true;
+  expect(await findEligibleCampaigns(createFakeSupabase(tables))).toMatchObject([{ id: "draft", organizationId: "a", wasAutoLaunched: false }]);
+});
+
+it.each(["missing", "paused", "draft", "planning", "active"])("never processes an unauthorized %s campaign", async (status) => {
+  const db = createFakeSupabase({ campaigns: status === "missing" ? [] : [{ id: "c", organization_id: "o", status, acquisition_authorized: false }], leads: [{ id: "lead", organization_id: "o", campaign_id: "c", qualification_status: "pending" }] });
+  expect(await finishPendingLeads(db, "o", "c", Date.now(), 120_000)).toMatchObject({ finished: 0, failed: 0 });
+  expect(await runDiscoveryForCampaign(db, "o", "c", Date.now(), 180_000)).toMatchObject({ ran: false });
 });
 
 describe("runDiscoveryForCampaign — real automatic contact discovery wiring", () => {
@@ -357,7 +369,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
           organization_id: "org-1",
           name: "Pune Web Design Push",
           objective: "Find web design agencies",
-          ideal_customer_profile_id: "icp-1",
+          status: "active", acquisition_authorized: true, ideal_customer_profile_id: "icp-1",
           discovery_state: "scheduled",
           discovery_next_run_at: null,
         },
@@ -627,6 +639,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
   it("a genuinely new pending lead is automatically researched and then qualified — no button pressed", async () => {
     stubResearchAndQualification();
     const tables: Tables = {
+      campaigns: [{ id: "campaign-1", organization_id: "org-1", status: "active", acquisition_authorized: true }],
       leads: [seedLead({ id: "1" })],
       prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
     };
@@ -644,6 +657,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
   it("a lead already researched successfully is never re-researched — only qualification is retried", async () => {
     stubResearchAndQualification();
     const tables: Tables = {
+      campaigns: [{ id: "campaign-1", organization_id: "org-1", status: "active", acquisition_authorized: true }],
       leads: [seedLead({ id: "1", research_status: "completed" })],
       prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
       lead_research: [{ id: "existing-research", lead_id: "lead-1", organization_id: "org-1", summary: "Already researched.", findings: {}, source: "ai" }],
@@ -663,6 +677,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
   it("a lead already known to have failed research is excluded from the automatic sweep entirely, left for manual retry", async () => {
     stubResearchAndQualification();
     const tables: Tables = {
+      campaigns: [{ id: "campaign-1", organization_id: "org-1", status: "active", acquisition_authorized: true }],
       leads: [seedLead({ id: "1", research_status: "failed", research_error: "a previous attempt failed" })],
       prospects: [{ id: "prospect-1", organization_id: "org-1", company_name: "Bright Pixel", website: "brightpixel.in", title: null }],
     };
@@ -697,6 +712,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
     );
 
     const tables: Tables = {
+      campaigns: [{ id: "campaign-1", organization_id: "org-1", status: "active", acquisition_authorized: true }],
       leads: [seedLead({ id: "1", prospect_id: "prospect-fail" }), seedLead({ id: "2", prospect_id: "prospect-good" })],
       prospects: [
         { id: "prospect-fail", organization_id: "org-1", company_name: "FailCo", website: null, title: null },

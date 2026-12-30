@@ -94,6 +94,7 @@ export type LeadWorkerPool = {
  */
 export function createLeadWorkerPool(params: {
   supabase: Client;
+  campaignId: string;
   organizationId: string;
   startedAtMs: number;
   budgetMs: number;
@@ -128,6 +129,12 @@ export function createLeadWorkerPool(params: {
     }
   }
 
+  async function campaignActive() {
+    const { data } = await supabase.from("campaigns").select("status, acquisition_authorized")
+      .eq("organization_id", organizationId).eq("id", params.campaignId).maybeSingle();
+    return data?.status === "active" && data.acquisition_authorized;
+  }
+
   async function runOneLead(leadId: string): Promise<void> {
     try {
       // A lead already holding real research ('completed') is never
@@ -138,7 +145,11 @@ export function createLeadWorkerPool(params: {
       // about a lead that already finished successfully some time ago and
       // is only back in this pool for qualification (e.g. an earlier
       // qualification attempt failed) or re-enqueued as backlog.
-      const { data: existingLead } = await supabase.from("leads").select("research_status").eq("id", leadId).eq("organization_id", organizationId).maybeSingle();
+      const [{ data: existingLead }, allowed] = await Promise.all([
+        supabase.from("leads").select("research_status, campaign_id").eq("id", leadId).eq("organization_id", organizationId).maybeSingle(),
+        campaignActive(),
+      ]);
+      if (!allowed || existingLead?.campaign_id !== params.campaignId) return;
 
       if (existingLead?.research_status !== "completed") {
         const research = await researchLead(supabase, organizationId, leadId);
@@ -152,6 +163,7 @@ export function createLeadWorkerPool(params: {
         }
       }
 
+      if (!(await campaignActive())) return;
       const qualification = await qualifyLead(supabase, organizationId, leadId);
       if (!qualification.ok) {
         summary.failed += 1;

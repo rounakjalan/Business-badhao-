@@ -1,5 +1,7 @@
 "use server";
 
+import { approvingUser, checkCommunication } from "@/lib/communication-safety";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { detectIntent, mapIntentToBuyingIntent, type IntentDetectionResult } from "@/lib/ai/agents/intent";
@@ -188,7 +190,17 @@ export async function sendMessage(conversationId: string, formData: FormData): P
     };
   }
 
-  await supabase.from("conversations").update({ owner: "human" }).eq("id", conversationId);
+  const actor = await approvingUser();
+  const event = String(formData.get("event") ?? "");
+  if (!actor || !event || formData.get("approvedTo") !== recipient || formData.get("channel") !== conversation.channel) {
+    return { ok: false, code: "send_failed", message: "Review the latest inbound message and recipient before replying." };
+  }
+  const { error: takeoverError } = await supabase.from("conversations").update({ owner: "human" }).eq("id", conversationId).eq("organization_id", currentOrg.organizationId);
+  if (takeoverError) return { ok: false, code: "send_failed", message: "Takeover failed." };
+  const intent = { kind: "reply", actor, event, org: currentOrg.organizationId, conversation: conversationId,
+    channel: conversation.channel, recipient, lead: conversation.lead_id, approved: true, body } as const;
+  const blocked = await checkCommunication(intent);
+  if (blocked) return { ok: false, code: "send_failed", message: blocked };
 
   const { data: lastSubjectRow } =
     conversation.channel === "email"
@@ -208,6 +220,7 @@ export async function sendMessage(conversationId: string, formData: FormData): P
       body,
       subject,
       to_address: recipient,
+      // The dispatch ledger enforces uniqueness by inbound event and reviewed body.
       send_idempotency_key: crypto.randomUUID(),
     })
     .select("id")
@@ -219,9 +232,9 @@ export async function sendMessage(conversationId: string, formData: FormData): P
 
   const sendResult =
     conversation.channel === "email"
-      ? await sendGmailMessage({ organizationId: currentOrg.organizationId, to: recipient, subject: subject ?? "Re: your message", body })
+      ? await sendGmailMessage({ dispatch: { ...intent, attempt: reserved.id }, organizationId: currentOrg.organizationId, to: recipient, subject: subject ?? "Re: your message", body })
       : conversation.channel === "whatsapp"
-        ? await sendWhatsAppMessage({ organizationId: currentOrg.organizationId, to: recipient, body })
+        ? await sendWhatsAppMessage({ dispatch: { ...intent, attempt: reserved.id }, organizationId: currentOrg.organizationId, to: recipient, body })
         : null;
 
   if (!sendResult) {
@@ -272,10 +285,11 @@ export async function takeOverConversation(conversationId: string) {
 /** Symmetric to takeOverConversation — hands the conversation back to the AI agent. */
 export async function handBackToAi(conversationId: string) {
   const currentOrg = await getCurrentOrg();
-  if (!currentOrg) return;
+  if (!currentOrg || !["owner", "admin"].includes(currentOrg.role)) return;
 
   const supabase = await createClient();
-  await supabase.from("conversations").update({ owner: "ai" }).eq("id", conversationId).eq("organization_id", currentOrg.organizationId);
+  const { data } = await supabase.from("conversations").update({ owner: "ai" }).eq("id", conversationId).eq("organization_id", currentOrg.organizationId).select("id").maybeSingle();
+  if (!data) return;
   await supabase.from("conversation_events").insert({
     organization_id: currentOrg.organizationId,
     conversation_id: conversationId,
@@ -376,6 +390,7 @@ export async function checkForRepliesAction(): Promise<CheckRepliesResult> {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) return { ok: false, code: "not_connected", message: "Sign in to a workspace to check for replies." };
 
+  if (!["owner", "admin"].includes(currentOrg.role)) return { ok: false, code: "not_connected", message: "Owner or admin required to run inbox automation." };
   const result = await checkForReplies(currentOrg.organizationId);
   if (result.ok && result.newReplies > 0) {
     revalidatePath("/conversations");

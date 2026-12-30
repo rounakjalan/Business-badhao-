@@ -40,6 +40,9 @@ type Campaign = {
   status: string;
   created_at: string;
   whatsapp_auto_outreach_enabled: boolean;
+  acquisition_authorized: boolean;
+  whatsapp_authorized: boolean;
+  canManage: boolean;
 };
 
 type ConversationRow = { id: string; channel: string; status: string; intent: string | null; created_at: string };
@@ -59,7 +62,7 @@ type DiscoveryState = {
  */
 function describeNextRun(minutes: number | null): string {
   if (minutes === null) return "not scheduled";
-  if (minutes <= 1) return "due now — on the next hourly check";
+  if (minutes <= 1) return "due now";
   if (minutes < 60) return `approximately ${minutes} minutes`;
   const hours = Math.round(minutes / 60);
   return hours === 1 ? "approximately 1 hour" : `approximately ${hours} hours`;
@@ -151,7 +154,7 @@ export function CampaignDetailTabs({
     else setScheduleError(result.message);
   };
 
-  const [whatsappAutoOutreachEnabled, setWhatsappAutoOutreachEnabled] = useState(campaign.whatsapp_auto_outreach_enabled);
+  const [whatsappAutoOutreachEnabled, setWhatsappAutoOutreachEnabled] = useState(campaign.whatsapp_auto_outreach_enabled && campaign.whatsapp_authorized);
   const [whatsappTogglePending, setWhatsappTogglePending] = useState(false);
   const [whatsappToggleError, setWhatsappToggleError] = useState<string | null>(null);
 
@@ -174,7 +177,10 @@ export function CampaignDetailTabs({
     // a cancelled run. Only an immediate refusal is surfaced from here; the
     // outcome comes from polling.
     void startLeadDiscoveryAction(campaign.id).then((r) => {
-      if (!r.ok) setDiscoveryResult(r);
+      if (!r.ok) {
+        setProgress(null);
+        setDiscoveryResult(r);
+      }
     });
     setProgress((p) => ({
       status: "running",
@@ -253,6 +259,7 @@ export function CampaignDetailTabs({
             <div className="mb-1 flex flex-wrap items-center gap-3">
               <h2 className="font-display text-xl font-semibold text-bb-text">{campaign.name}</h2>
               <CampaignStatusBadge status={campaign.status} />
+              <span className="text-xs text-bb-text-3">Scheduler paused · {campaign.acquisition_authorized ? "Acquisition and eligible inbound AI replies authorized" : "Acquisition and AI replies disabled"} · Only owners and admins can change automation</span>
             </div>
             <div className="text-sm text-bb-text-3">
               {campaign.objective ?? "No objective set"} · Created {formatDate(campaign.created_at)}
@@ -268,7 +275,10 @@ export function CampaignDetailTabs({
             >
               {editing ? "Cancel Edit" : "Edit Campaign"}
             </DashButton>
-            {notYetLive ? (
+            {campaign.canManage && campaign.status === "active" && !campaign.acquisition_authorized ? (
+              <DashButton variant="outline" onClick={() => setStatus("active")} disabled={pending}>Authorize acquisition and AI replies</DashButton>
+            ) : null}
+            {!campaign.canManage ? null : notYetLive ? (
               <DashButton variant="ghost" onClick={() => setStatus("active")} disabled={pending}>
                 Launch Campaign
               </DashButton>
@@ -282,7 +292,7 @@ export function CampaignDetailTabs({
               </DashButton>
             ) : null}
 
-            {campaign.status === "active" || campaign.status === "paused" ? (
+            {campaign.canManage && (campaign.status === "active" || campaign.status === "paused") ? (
               <DashButton variant="ghost" onClick={() => setStatus("completed")} disabled={pending}>
                 Mark Complete
               </DashButton>
@@ -390,6 +400,8 @@ export function CampaignDetailTabs({
           <LeadDiscoveryTab
             hasIcp={hasUsableIcp}
             discoveryConfigured={discoveryConfigured}
+            canManage={campaign.canManage}
+            authorized={campaign.acquisition_authorized}
             discovery={discovery}
             isRunning={isDiscoveryRunning}
             progress={progress}
@@ -741,8 +753,7 @@ function DiscoveryRunSummaryView({
             <p className="mt-2 text-xs text-bb-amber">
               Research starts on each lead the moment it&apos;s discovered — {research.stillPending}{" "}
               {research.stillPending === 1 ? "lead" : "leads"} simply didn&apos;t finish within this run&apos;s own time budget.
-              Still actively queued for research; if it stays pending, the next automatic sweep (within the hour) or opening the
-              lead and using Run Research will pick it up.
+              Use Run Research on the lead page while the scheduler is paused.
             </p>
           ) : null}
           {research.failed > 0 ? (
@@ -775,7 +786,11 @@ function LeadDiscoveryTab({
   whatsappTogglePending,
   whatsappToggleError,
   onToggleWhatsAppAutoOutreach,
+  canManage,
+  authorized,
 }: {
+  canManage: boolean;
+  authorized: boolean;
   hasIcp: boolean;
   discoveryConfigured: boolean;
   discovery: DiscoveryState;
@@ -818,7 +833,7 @@ function LeadDiscoveryTab({
               here is invented.
             </p>
           </div>
-          <DashButton variant="gradient" onClick={onStart} disabled={isRunning || !discoveryConfigured}>
+          <DashButton variant="gradient" onClick={onStart} disabled={isRunning || isStopped || !discoveryConfigured || !authorized || !canManage}>
             <SparklesIcon className="h-3.5 w-3.5" />
             {isRunning ? "Discovery running..." : "Start Discovery"}
           </DashButton>
@@ -839,22 +854,21 @@ function LeadDiscoveryTab({
                 <>
                   <p className="font-medium text-bb-text-2">Discovery stopped</p>
                   <p className="mt-1 text-xs text-bb-text-3">
-                    No further discovery runs are scheduled for this campaign. Leads already found are unaffected and still
-                    get researched and qualified.
+                    New discovery is stopped. Pause the campaign to block outreach and AI replies too.
                   </p>
                 </>
               ) : isRunning ? (
                 <>
                   <p className="font-medium text-bb-emerald">Discovery running</p>
                   <p className="mt-1 text-xs text-bb-text-3">
-                    The next run is scheduled automatically when this one finishes — about an hour later.
+                    The global scheduler stays paused after this run.
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="font-medium text-bb-emerald">Discovery running on a schedule</p>
+                  <p className="font-medium text-bb-emerald">Global scheduler paused</p>
                   <p className="mt-1 text-xs text-bb-text-3">
-                    Next discovery: {describeNextRun(schedule.minutesUntilNextRun)}. Each run searches for new prospects only.
+                    Saved timing ({describeNextRun(schedule.minutesUntilNextRun)}) will apply only after the global scheduler is enabled.
                   </p>
                 </>
               )}
@@ -865,12 +879,11 @@ function LeadDiscoveryTab({
                 // itself will retry it. Falls back to the full message here
                 // on the rare chance the two ever get out of sync.
                 <p className="mt-2 text-xs text-bb-amber">
-                  {discovery.lastRun ? "Last run failed — see details below." : `Last run failed: ${schedule.lastError}`} It will be
-                  retried automatically.
+                  {discovery.lastRun ? "Last run failed — see details below." : `Last run failed: ${schedule.lastError}`} Scheduled retries are paused.
                 </p>
               ) : null}
             </div>
-            <DashButton variant="outline" disabled={schedulePending} onClick={isStopped ? onResume : onStop}>
+            <DashButton variant="outline" disabled={schedulePending || !canManage || (isStopped && !authorized)} onClick={isStopped ? onResume : onStop}>
               {schedulePending ? "Saving…" : isStopped ? "Resume Discovery" : "Stop Discovery"}
             </DashButton>
           </div>
@@ -884,11 +897,11 @@ function LeadDiscoveryTab({
             <p className="font-medium text-bb-text-2">Automatic WhatsApp outreach</p>
             <p className="mt-1 text-xs text-bb-text-3">
               {whatsappAutoOutreachEnabled
-                ? "A lead that qualifies with a usable WhatsApp number is automatically messaged. Turn this off to leave this campaign's leads for manual/Gmail outreach only."
+                ? "Authorized for new, qualified and researched leads with documented WhatsApp permission when the campaign is active. Manual discovery can also trigger this. Turn off to pause initial WhatsApp outreach."
                 : "Off for this campaign — qualified leads are never automatically messaged on WhatsApp, even if WhatsApp is connected. Discovery, research and qualification are unaffected."}
             </p>
           </div>
-          <DashButton variant="outline" disabled={whatsappTogglePending} onClick={onToggleWhatsAppAutoOutreach}>
+          <DashButton variant="outline" disabled={whatsappTogglePending || !canManage} onClick={onToggleWhatsAppAutoOutreach}>
             {whatsappTogglePending ? "Saving…" : whatsappAutoOutreachEnabled ? "Turn Off" : "Turn On"}
           </DashButton>
         </div>
@@ -943,7 +956,7 @@ function LeadDiscoveryTab({
                   </span>
                 ) : null}
               </div>
-              <p className="text-xs text-bb-text-3">Status: Running — this run resumes automatically if it&apos;s ever interrupted.</p>
+              <p className="text-xs text-bb-text-3">Status: Running — scheduled retries are paused.</p>
             </div>
           ) : (
             <p className="mt-3 text-xs text-bb-text-3">Searching for prospects…</p>

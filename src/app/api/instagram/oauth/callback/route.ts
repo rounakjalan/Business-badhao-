@@ -1,3 +1,4 @@
+import { canManageAutomation } from "@/lib/automation-authority";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { INSTAGRAM_SCOPES } from "@/lib/instagram/config";
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
   const cookieStore = await cookies();
 
   const currentOrg = await getCurrentOrg();
+  if (currentOrg && !canManageAutomation(currentOrg)) return new NextResponse("Owner or admin required", { status: 403 });
   if (!currentOrg) return NextResponse.redirect(`${origin}/login`);
 
   const metaError = searchParams.get("error");

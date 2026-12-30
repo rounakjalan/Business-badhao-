@@ -1,4 +1,5 @@
 import "server-only";
+import { inboundTime, recordRefusal } from "@/lib/communication-safety";
 import { respondToConversation } from "@/lib/conversation-agent/respond";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getLastHistoryId, getValidAccessToken, setLastHistoryId } from "@/lib/gmail/tokens";
@@ -88,6 +89,7 @@ async function gmailGet<T>(path: string, accessToken: string): Promise<GmailFetc
 type GmailProfile = { emailAddress: string; historyId: string };
 type GmailHistoryList = { history?: { messagesAdded?: { message: { id: string; labelIds?: string[] } }[] }[]; historyId?: string };
 type GmailMessage = {
+  internalDate?: string;
   id: string;
   threadId: string;
   labelIds?: string[];
@@ -173,6 +175,9 @@ export async function checkForReplies(organizationId: string): Promise<CheckRepl
     const senderEmail = extractEmailAddress(fromHeader);
     if (!senderEmail) continue;
 
+    const body = messageResult.data.payload ? extractPlainTextBody(messageResult.data.payload) : "";
+    const refusal = await recordRefusal(organizationId, "email", senderEmail, messageId, [subjectHeader, body].join("\n"));
+    if (refusal === "error") return { ok: false, code: "database_error", message: "Could not record withdrawal." };
     const leadId = await findLeadByEmail(admin, organizationId, senderEmail);
     if (!leadId) {
       unmatchedSenders.push(senderEmail);
@@ -182,8 +187,9 @@ export async function checkForReplies(organizationId: string): Promise<CheckRepl
     const conversation = await ensureConversation(admin, organizationId, leadId, "email");
     if (!conversation.ok) return { ok: false, code: "database_error", message: "Could not open the reply conversation." };
 
-    const body = messageResult.data.payload ? extractPlainTextBody(messageResult.data.payload) : "";
 
+    const inboundAt = body.trim() && refusal === "continue" && trustedReplySender(headers, senderEmail)
+      ? inboundTime(Number(messageResult.data.internalDate)) : null;
     const { error: insertError } = await admin.from("messages").insert({
       organization_id: organizationId,
       conversation_id: conversation.conversationId,
@@ -195,9 +201,11 @@ export async function checkForReplies(organizationId: string): Promise<CheckRepl
       subject: subjectHeader,
       from_address: senderEmail,
       external_id: messageResult.data.id,
+      inbound_at: inboundAt,
       metadata: { gmailThreadId: messageResult.data.threadId } as unknown as Json,
     });
 
+    if (insertError?.code === "23505") continue;
     if (insertError) return { ok: false, code: "database_error", message: "Could not save the reply." };
     const { error: updateError } = await admin.from("conversations").update({ last_message_at: new Date().toISOString(), status: "open" })
       .match({ id: conversation.conversationId, organization_id: organizationId });
@@ -207,7 +215,7 @@ export async function checkForReplies(organizationId: string): Promise<CheckRepl
     // respondToConversation's own doc comment. A failure here (AI provider
     // down, send failure) is intentionally swallowed: the inbound message
     // is already safely stored above regardless of whether a reply goes out.
-    await respondToConversation(admin, { organizationId, conversationId: conversation.conversationId, leadId });
+    if (inboundAt) await respondToConversation(admin, { event: messageResult.data.id, organizationId, conversationId: conversation.conversationId, leadId });
 
     matchedLeadIds.push(leadId);
   }
@@ -278,4 +286,17 @@ async function findLeadByEmail(
 
   const { data: lead } = await admin.from("leads").select("id").eq("organization_id", organizationId).eq("prospect_id", prospect.id).maybeSingle();
   return lead?.id ?? null;
+}
+
+// Gmail history alone does not establish sender identity. Store ambiguous
+// messages for review without opening the reply window.
+export function trustedReplySender(headers: { name: string; value: string }[], sender: string) {
+  const values = (name: string) => headers.filter((h) => h.name.toLowerCase() === name).map((h) => h.value.trim().toLowerCase());
+  const from = values("from");
+  if (from.length !== 1 || /[,;\r\n]/.test(from[0]) || from[0].split("@").length !== 2 ||
+      values("auto-submitted").some((value) => value !== "no") || values("list-id").length) return false;
+  const results = values("authentication-results")[0];
+  if (!results?.startsWith("mx.google.com;")) return false;
+  const verdict = results.split(";").find((part) => /^\s*dmarc=pass\b/.test(part));
+  return verdict?.match(/\bheader\.from=([^\s;]+)/)?.[1] === sender.split("@")[1];
 }

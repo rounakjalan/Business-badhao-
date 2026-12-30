@@ -1,3 +1,5 @@
+vi.mock("@/lib/communication-safety", () => ({ guardedSend: (_d: unknown, _t: unknown, submit: () => unknown) => submit() }));
+const authorization = { kind: "agent", version: 0, event: "event", org: "org-1", lead: "lead", conversation: "conversation", attempt: "attempt", channel: "email", recipient: "lead@example.com" } as const;
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/gmail/tokens", () => ({ getValidAccessToken: vi.fn() }));
@@ -26,7 +28,7 @@ describe("sendGmailMessage", () => {
   });
 
   it("rejects an invalid recipient before ever calling Gmail or checking the token", async () => {
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "not-an-email", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "not-an-email", subject: "Hi", body: "Hello" });
     expect(result).toEqual({ ok: false, code: "invalid_recipient", message: expect.stringContaining("not-an-email") });
     expect(getValidAccessToken).not.toHaveBeenCalled();
   });
@@ -36,14 +38,14 @@ describe("sendGmailMessage", () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toEqual({ ok: false, code: "not_connected", message: "No Gmail account is connected." });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("maps an expired/invalid token refresh to reauth_required", async () => {
     vi.mocked(getValidAccessToken).mockResolvedValue({ ok: false, code: "refresh_failed", message: "Authorization revoked." });
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toEqual({ ok: false, code: "reauth_required", message: "Authorization revoked." });
   });
 
@@ -51,7 +53,7 @@ describe("sendGmailMessage", () => {
     vi.mocked(getValidAccessToken).mockResolvedValue(VALID_TOKEN);
     mockFetchOnce(200, { id: "msg-123", threadId: "thread-456" });
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toEqual({ ok: true, messageId: "msg-123", threadId: "thread-456", fromAddress: "studio@example.com" });
   });
 
@@ -59,7 +61,7 @@ describe("sendGmailMessage", () => {
     vi.mocked(getValidAccessToken).mockResolvedValue(VALID_TOKEN);
     mockFetchOnce(200, {});
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result.ok).toBe(false);
   });
 
@@ -67,7 +69,7 @@ describe("sendGmailMessage", () => {
     vi.mocked(getValidAccessToken).mockResolvedValue(VALID_TOKEN);
     mockFetchOnce(401, { error: "invalid_token" });
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toMatchObject({ ok: false, code: "reauth_required" });
   });
 
@@ -75,7 +77,7 @@ describe("sendGmailMessage", () => {
     vi.mocked(getValidAccessToken).mockResolvedValue(VALID_TOKEN);
     mockFetchOnce(429, { error: "rateLimitExceeded" });
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toMatchObject({ ok: false, code: "rate_limited" });
   });
 
@@ -83,7 +85,7 @@ describe("sendGmailMessage", () => {
     vi.mocked(getValidAccessToken).mockResolvedValue(VALID_TOKEN);
     mockFetchOnce(400, { error: { message: "Invalid To header" } });
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toMatchObject({ ok: false, code: "invalid_recipient" });
   });
 
@@ -91,7 +93,7 @@ describe("sendGmailMessage", () => {
     vi.mocked(getValidAccessToken).mockResolvedValue(VALID_TOKEN);
     mockFetchOnce(500, { error: "internal" });
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toMatchObject({ ok: false, code: "send_failed" });
   });
 
@@ -102,7 +104,7 @@ describe("sendGmailMessage", () => {
       vi.fn().mockRejectedValue(new Error("fetch failed: getaddrinfo ENOTFOUND gmail.googleapis.com"))
     );
 
-    const result = await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
+    const result = await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "Hi", body: "Hello" });
     expect(result).toMatchObject({ ok: false, code: "network_error" });
   });
 
@@ -111,7 +113,7 @@ describe("sendGmailMessage", () => {
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ id: "msg-1", threadId: "t-1" }) });
     vi.stubGlobal("fetch", fetchSpy);
 
-    await sendGmailMessage({ organizationId: "org-1", to: "lead@example.com", subject: "नमस्ते", body: "Hello" });
+    await sendGmailMessage({ dispatch: authorization, organizationId: "org-1", to: "lead@example.com", subject: "नमस्ते", body: "Hello" });
 
     const call = fetchSpy.mock.calls[0];
     const requestBody = JSON.parse(call[1].body);

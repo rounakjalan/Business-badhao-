@@ -1,5 +1,7 @@
 "use server";
 
+import { canManageAutomation } from "@/lib/automation-authority";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { parseLines, parseOptionalString } from "@/lib/form-utils";
@@ -357,6 +359,7 @@ export async function deletePolicy(id: string) {
 // ---------------------------------------------------------------------------
 export async function updateAiCommunicationRules(formData: FormData) {
   const currentOrg = await requireOrg();
+  if (!canManageAutomation(currentOrg)) return;
   const supabase = await createClient();
 
   const payload: TablesInsert<"ai_communication_rules"> = {

@@ -1,4 +1,5 @@
 import "server-only";
+import { checkCommunication, recordRefusal } from "@/lib/communication-safety";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateConversationReply } from "@/lib/ai/agents/conversation-reply";
 import { detectIntent, mapIntentToBuyingIntent } from "@/lib/ai/agents/intent";
@@ -11,7 +12,7 @@ import type { Database, Json } from "@/types/database.types";
 
 type Client = SupabaseClient<Database>;
 
-export type RespondReason = "human_owned" | "not_found" | "no_recipient" | "reply_generation_failed" | "send_failed";
+export type RespondReason = "blocked" | "human_owned" | "not_found" | "no_recipient" | "reply_generation_failed" | "send_failed";
 
 export type RespondToConversationResult = { ok: true; replied: true; messageId: string } | { ok: true; replied: false; reason: RespondReason };
 
@@ -32,13 +33,13 @@ export type RespondToConversationResult = { ok: true; replied: true; messageId: 
  */
 export async function respondToConversation(
   admin: Client,
-  params: { organizationId: string; conversationId: string; leadId: string }
+  params: { organizationId: string; conversationId: string; leadId: string; event: string }
 ): Promise<RespondToConversationResult> {
   const { organizationId, conversationId, leadId } = params;
 
   const { data: conversation } = await admin
     .from("conversations")
-    .select("id, channel, owner, campaign_id, buying_intent")
+    .select("id, channel, owner, ownership_version, campaign_id, buying_intent")
     .eq("id", conversationId)
     .eq("lead_id", leadId)
     .eq("organization_id", organizationId)
@@ -55,6 +56,10 @@ export async function respondToConversation(
 
   const recipient = conversation.channel === "email" ? identity.email : conversation.channel === "whatsapp" ? identity.phone : null;
   if (!recipient) return { ok: true, replied: false, reason: "no_recipient" };
+
+  const intent = { kind: "agent", org: organizationId, conversation: conversationId, lead: leadId,
+    channel: conversation.channel, recipient, event: params.event, version: conversation.ownership_version } as const;
+  if (await checkCommunication(intent)) return { ok: true, replied: false, reason: "blocked" };
 
   const threadMessages = messagesRes.data ?? [];
   const threadForAi = threadMessages.map((m) => ({ direction: m.direction, senderType: m.sender_type, body: m.body ?? "" }));
@@ -83,6 +88,12 @@ export async function respondToConversation(
       event_type: "intent_detected",
       payload: intentResult.analysis as unknown as Json,
     });
+  }
+
+  if (intentResult.ok && intentResult.analysis.intent === "NOT_INTERESTED") {
+    await recordRefusal(organizationId, conversation.channel, recipient, params.event, "", true);
+    await completeAgentRun(agentRun, "completed", { reason: "rejected" }, admin);
+    return { ok: true, replied: false, reason: "blocked" };
   }
 
   const replyResult = await generateConversationReply({
@@ -121,7 +132,7 @@ export async function respondToConversation(
       body: replyResult.reply.message,
       subject,
       to_address: recipient,
-      send_idempotency_key: crypto.randomUUID(),
+      send_idempotency_key: ["agent", organizationId, conversation.channel, params.event].join(":"),
       metadata: { recommendHandoff: replyResult.reply.recommendHandoff, handoffReason: replyResult.reply.handoffReason } as unknown as Json,
     })
     .select("id")
@@ -134,8 +145,8 @@ export async function respondToConversation(
 
   const sendResult =
     conversation.channel === "email"
-      ? await sendGmailMessage({ organizationId, to: recipient, subject: subject ?? "Re: your message", body: replyResult.reply.message })
-      : await sendWhatsAppMessage({ organizationId, to: recipient, body: replyResult.reply.message });
+      ? await sendGmailMessage({ dispatch: { ...intent, attempt: reserved.id }, organizationId, to: recipient, subject: subject ?? "Re: your message", body: replyResult.reply.message })
+      : await sendWhatsAppMessage({ dispatch: { ...intent, attempt: reserved.id }, organizationId, to: recipient, body: replyResult.reply.message });
 
   if (!sendResult.ok) {
     await admin

@@ -233,7 +233,8 @@ export function SettingsSections({
           </Section>
         ) : null}
 
-        {section === "Integrations" ? (
+        {section === "Integrations" && !organization.canManage ? <p>Only owners and admins can manage integrations.</p> : null}
+        {section === "Integrations" && organization.canManage ? (
           <Section title="Integrations" desc="Connect external tools and services">
             {gmailNotice ? (
               <div className="mb-1">

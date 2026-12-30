@@ -108,6 +108,7 @@ function stubClient(existingState: string | null = "running") {
           updates.push({ table, values });
           const chain = {
             eq: () => chain,
+            neq: () => chain,
             select: () => ({ maybeSingle: async () => ({ data: { id: "campaign-1" }, error: null }) }),
           };
           return chain;

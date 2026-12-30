@@ -86,12 +86,15 @@ export function isDiscoveryDue(
  * one, so a crash mid-run leaves a still-meaningful due time behind rather
  * than an empty slot.
  */
-export async function markDiscoveryRunning(supabase: Client, campaignId: string, organizationId: string): Promise<void> {
-  await supabase
+export async function markDiscoveryRunning(supabase: Client, campaignId: string, organizationId: string): Promise<boolean> {
+  const { data, error } = await supabase
     .from("campaigns")
     .update({ discovery_state: "running", discovery_last_run_at: new Date().toISOString() })
     .eq("id", campaignId)
-    .eq("organization_id", organizationId);
+    .eq("organization_id", organizationId)
+    .eq("status", "active").eq("acquisition_authorized", true).neq("discovery_state", "stopped")
+    .select("id").maybeSingle();
+  return Boolean(data) && !error;
 }
 
 /**
@@ -128,7 +131,8 @@ export async function markDiscoveryFinished(
       discovery_last_error: outcome.ok ? null : (outcome.error ?? "Discovery failed.").slice(0, 500),
     })
     .eq("id", campaignId)
-    .eq("organization_id", organizationId);
+    .eq("organization_id", organizationId)
+    .neq("discovery_state", "stopped").eq("status", "active").eq("acquisition_authorized", true);
 }
 
 /** Stop Discovery: clears the pending slot so no future run is scheduled. */
@@ -155,6 +159,7 @@ export async function resumeCampaignDiscovery(supabase: Client, campaignId: stri
     .update({ discovery_state: "scheduled", discovery_next_run_at: new Date().toISOString(), discovery_last_error: null })
     .eq("id", campaignId)
     .eq("organization_id", organizationId)
+    .eq("status", "active").eq("acquisition_authorized", true)
     .select("id")
     .maybeSingle();
 

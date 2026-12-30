@@ -73,6 +73,7 @@ function textMessagePayload(overrides?: Partial<{ phoneNumberId: string; from: s
                 {
                   from: overrides?.from ?? "919876543210",
                   id: overrides?.messageId ?? "wamid.ABC123",
+                  timestamp: String(Math.floor(Date.now() / 1000) - 1),
                   type: overrides?.type ?? "text",
                   text: overrides?.type === "image" ? undefined : { body: overrides?.body ?? "Tell me more about pricing" },
                 },
@@ -187,7 +188,7 @@ describe("WhatsApp webhook POST (inbound messages)", () => {
     expect(response.status).toBe(200);
     expect(admin.__inserted).toHaveLength(1);
     expect(admin.__inserted[0]).toMatchObject({ table: "messages", values: expect.objectContaining({ direction: "inbound", sender_type: "lead", lead_id: "lead-1", conversation_id: "conv-1", body: "What's the price?" }) });
-    expect(respondToConversation).toHaveBeenCalledWith(expect.anything(), { organizationId: "org-1", conversationId: "conv-1", leadId: "lead-1" });
+    expect(respondToConversation).toHaveBeenCalledWith(expect.anything(), { event: "wamid.ABC123", organizationId: "org-1", conversationId: "conv-1", leadId: "lead-1" });
   });
 
   it("skips the payload silently when phone_number_id matches no connected organization, without fabricating one", async () => {

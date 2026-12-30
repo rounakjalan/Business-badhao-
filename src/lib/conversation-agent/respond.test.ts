@@ -1,3 +1,6 @@
+const { rpc } = vi.hoisted(() => ({ rpc: vi.fn(async () => ({ data: "ok" })) }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc }) }));
+vi.mock("@/lib/gmail/tokens", () => ({ getValidAccessToken: async () => ({ ok: true, emailAddress: "sender@example.test", accessToken: "mock" }) }));
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/lead-names", () => ({ resolveLeadIdentity: vi.fn() }));
@@ -73,10 +76,10 @@ function makeAdminClient(queues: { conversations?: Queued[]; messages?: Queued[]
   return { supabase, inserted, updated, touchedTables };
 }
 
-const PARAMS = { organizationId: "org-1", conversationId: "conv-1", leadId: "lead-1" };
+const PARAMS = { event: "provider-event", organizationId: "org-1", conversationId: "conv-1", leadId: "lead-1" };
 
 function conversationRow(overrides: Partial<{ channel: string; owner: string; campaign_id: string | null; buying_intent: string | null }> = {}): Queued {
-  return { data: { id: "conv-1", channel: "email", owner: "ai", campaign_id: null, buying_intent: null, ...overrides } };
+  return { data: { id: "conv-1", ownership_version: 0, channel: "email", owner: "ai", campaign_id: null, buying_intent: null, ...overrides } };
 }
 
 describe("respondToConversation", () => {
@@ -108,6 +111,35 @@ describe("respondToConversation", () => {
 
     const result = await respondToConversation(supabase, PARAMS);
     expect(result).toEqual({ ok: true, replied: false, reason: "no_recipient" });
+  });
+
+  it("rejects stale generation after takeover at the real Gmail transport boundary", async () => {
+    const gmail = await vi.importActual<typeof import("@/lib/gmail/send")>("@/lib/gmail/send");
+    const submit = vi.fn();
+    vi.stubGlobal("fetch", submit);
+    try {
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      vi.mocked(resolveLeadIdentity).mockResolvedValue(IDENTITY);
+      vi.mocked(getBusinessContext).mockResolvedValue(EMPTY_BUSINESS_CONTEXT);
+      vi.mocked(detectIntent).mockResolvedValue({ ok: false, message: "No change" });
+      vi.mocked(generateConversationReply).mockImplementationOnce(async () => {
+        started.resolve();
+        await resume.promise;
+        return { ok: true, reply: VALID_REPLY };
+      });
+      vi.mocked(sendGmailMessage).mockImplementationOnce(gmail.sendGmailMessage);
+      const { supabase } = makeAdminClient({ conversations: [conversationRow()], messages: [{ data: [] }, { data: { id: "pending" } }] });
+      const running = respondToConversation(supabase, PARAMS);
+      await started.promise;
+      rpc.mockResolvedValueOnce({ data: "ownership_changed" });
+      resume.resolve();
+      expect(await running).toMatchObject({ replied: false, reason: "send_failed" });
+      expect(rpc).toHaveBeenCalledWith("communication_guard", { request: expect.objectContaining({ mode: "claim", version: 0, event: PARAMS.event }) });
+      expect(submit).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("generates a reply, sends it through Gmail for an email conversation, and returns the real message id", async () => {

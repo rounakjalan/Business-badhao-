@@ -1,4 +1,5 @@
 import "server-only";
+import { guardedSend, type Dispatch } from "@/lib/communication-safety";
 import { WHATSAPP_GRAPH_API_BASE } from "@/lib/whatsapp/config";
 import { isValidWhatsAppNumber, normalizePhoneNumber } from "@/lib/whatsapp/phone";
 import { getWhatsAppCredentials } from "@/lib/whatsapp/tokens";
@@ -43,61 +44,71 @@ type TemplatePayload = {
  * identical for both, since Meta returns the same error shapes regardless of
  * message type.
  */
-async function postToWhatsAppApi(organizationId: string, payload: OutboundPayload): Promise<SendWhatsAppResult> {
+async function postToWhatsAppApi(dispatch: Dispatch, organizationId: string, payload: OutboundPayload): Promise<SendWhatsAppResult> {
+  if (!dispatch || normalizePhoneNumber(dispatch.recipient) !== payload.to) return { ok: false, code: "send_failed", message: "Invalid destination." };
   const credentials = await getWhatsAppCredentials(organizationId);
   if (!credentials.ok) {
     return { ok: false, code: credentials.code, message: credentials.message };
   }
 
-  let response: Response;
-  try {
-    response = await fetch(`${WHATSAPP_GRAPH_API_BASE}/${credentials.credentials.phoneNumberId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${credentials.credentials.accessToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(20_000),
-    });
-  } catch (cause) {
-    return { ok: false, code: "network_error", message: cause instanceof Error ? cause.message : "Network error contacting WhatsApp." };
-  }
-
-  if (!response.ok) {
-    const bodyText = await response.text().catch(() => "");
-    let parsed: WhatsAppErrorBody = {};
+  return guardedSend<SendWhatsAppResult>(dispatch, {
+    organizationId, to: dispatch.recipient, channel: "whatsapp",
+    ...(payload.type === "text" ? { body: payload.text.body } : {
+      body: payload.template.components?.[0].parameters[0].text ?? "",
+      template: payload.template.name, language: payload.template.language.code,
+    }),
+  }, async () => {
+    let response: Response;
     try {
-      parsed = JSON.parse(bodyText) as WhatsAppErrorBody;
+      response = await fetch(`${WHATSAPP_GRAPH_API_BASE}/${credentials.credentials.phoneNumberId}/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${credentials.credentials.accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (cause) {
+      return { ok: false, code: "network_error", message: cause instanceof Error ? cause.message : "Network error contacting WhatsApp." };
+    }
+
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => "");
+      if (response.status >= 500 || response.status === 408) return { ok: false, code: "send_failed", message: "WhatsApp delivery unconfirmed." };
+      let parsed: WhatsAppErrorBody = {};
+      try {
+        parsed = JSON.parse(bodyText) as WhatsAppErrorBody;
+      } catch {
+        // fall through with parsed.error undefined — mapped to send_failed below
+      }
+
+      if (parsed.error?.code === OUTSIDE_WINDOW_ERROR_CODE || parsed.error?.error_subcode === OUTSIDE_WINDOW_ERROR_CODE) {
+        return { ok: false, code: "outside_window", message: "This lead hasn't messaged in the last 24 hours, so WhatsApp only allows a pre-approved template message, not free text." };
+      }
+      if (parsed.error?.code === 190) {
+        return { ok: false, code: "reauth_required", message: "WhatsApp rejected the access token. Reconnect WhatsApp in Settings." };
+      }
+      if (response.status === 429 || parsed.error?.code === 4 || parsed.error?.code === 80007) {
+        return { ok: false, code: "rate_limited", message: `WhatsApp is rate-limiting this account right now (HTTP ${response.status}). Try again shortly.` };
+      }
+      if (response.status === 400 || parsed.error?.code === 100 || parsed.error?.code === 131026) {
+        return { ok: false, code: "invalid_recipient", message: `WhatsApp rejected the message: ${parsed.error?.message ?? bodyText.slice(0, 300)}` };
+      }
+      return { ok: false, code: "send_failed", message: `WhatsApp send failed: HTTP ${response.status} ${parsed.error?.message ?? bodyText.slice(0, 300)}` };
+    }
+
+    let data: { messages?: { id?: string }[] };
+    try {
+      data = await response.json();
     } catch {
-      // fall through with parsed.error undefined — mapped to send_failed below
+      return { ok: false, code: "send_failed", message: "WhatsApp's send response could not be parsed." };
     }
 
-    if (parsed.error?.code === OUTSIDE_WINDOW_ERROR_CODE || parsed.error?.error_subcode === OUTSIDE_WINDOW_ERROR_CODE) {
-      return { ok: false, code: "outside_window", message: "This lead hasn't messaged in the last 24 hours, so WhatsApp only allows a pre-approved template message, not free text." };
+    const messageId = data.messages?.[0]?.id;
+    if (!messageId) {
+      return { ok: false, code: "send_failed", message: "WhatsApp's send response had no message id." };
     }
-    if (parsed.error?.code === 190) {
-      return { ok: false, code: "reauth_required", message: "WhatsApp rejected the access token. Reconnect WhatsApp in Settings." };
-    }
-    if (response.status === 429 || parsed.error?.code === 4 || parsed.error?.code === 80007) {
-      return { ok: false, code: "rate_limited", message: `WhatsApp is rate-limiting this account right now (HTTP ${response.status}). Try again shortly.` };
-    }
-    if (response.status === 400 || parsed.error?.code === 100 || parsed.error?.code === 131026) {
-      return { ok: false, code: "invalid_recipient", message: `WhatsApp rejected the message: ${parsed.error?.message ?? bodyText.slice(0, 300)}` };
-    }
-    return { ok: false, code: "send_failed", message: `WhatsApp send failed: HTTP ${response.status} ${parsed.error?.message ?? bodyText.slice(0, 300)}` };
-  }
 
-  let data: { messages?: { id?: string }[] };
-  try {
-    data = await response.json();
-  } catch {
-    return { ok: false, code: "send_failed", message: "WhatsApp's send response could not be parsed." };
-  }
-
-  const messageId = data.messages?.[0]?.id;
-  if (!messageId) {
-    return { ok: false, code: "send_failed", message: "WhatsApp's send response had no message id — treating as not sent." };
-  }
-
-  return { ok: true, messageId };
+    return { ok: true, messageId };
+  });
 }
 
 /**
@@ -111,12 +122,12 @@ async function postToWhatsAppApi(organizationId: string, payload: OutboundPayloa
  * has messaged this business recently. For a lead who has never messaged
  * at all, use sendWhatsAppTemplateMessage instead.
  */
-export async function sendWhatsAppMessage(params: { organizationId: string; to: string; body: string }): Promise<SendWhatsAppResult> {
+export async function sendWhatsAppMessage(params: { dispatch: Dispatch; organizationId: string; to: string; body: string }): Promise<SendWhatsAppResult> {
   if (!isValidWhatsAppNumber(params.to)) {
     return { ok: false, code: "invalid_recipient", message: `"${params.to}" doesn't look like a valid phone number.` };
   }
   const to = normalizePhoneNumber(params.to);
-  return postToWhatsAppApi(params.organizationId, { messaging_product: "whatsapp", to, type: "text", text: { body: params.body } });
+  return postToWhatsAppApi(params.dispatch, params.organizationId, { messaging_product: "whatsapp", to, type: "text", text: { body: params.body } });
 }
 
 /**
@@ -137,7 +148,7 @@ export async function sendWhatsAppMessage(params: { organizationId: string; to: 
  * (mapped to invalid_recipient/send_failed below, same as any other
  * rejection), never silently mismatched or fabricated.
  */
-export async function sendWhatsAppTemplateMessage(params: {
+export async function sendWhatsAppTemplateMessage(params: { dispatch: Dispatch;
   organizationId: string;
   to: string;
   templateName: string;
@@ -149,7 +160,7 @@ export async function sendWhatsAppTemplateMessage(params: {
   }
   const to = normalizePhoneNumber(params.to);
   const components = params.bodyText ? [{ type: "body" as const, parameters: [{ type: "text" as const, text: params.bodyText }] }] : undefined;
-  return postToWhatsAppApi(params.organizationId, {
+  return postToWhatsAppApi(params.dispatch, params.organizationId, {
     messaging_product: "whatsapp",
     to,
     type: "template",

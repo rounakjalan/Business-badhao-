@@ -56,6 +56,8 @@ export function ConversationDetailClient({
   conversation,
   contactName,
   contactEmail,
+  recipient,
+  canResume,
   leadScore,
   messages,
   buyingIntentHistory,
@@ -63,6 +65,8 @@ export function ConversationDetailClient({
   conversation: Conversation;
   contactName: string;
   contactEmail: string | null;
+  recipient: string | null;
+  canResume: boolean;
   leadScore: number | null;
   messages: Message[];
   buyingIntentHistory: BuyingIntentSnapshot[];
@@ -140,7 +144,7 @@ export function ConversationDetailClient({
             ) : (
               <DashButton
                 variant="ghost"
-                disabled={ownerPending}
+                disabled={ownerPending || !canResume}
                 onClick={() => startOwnerTransition(() => handBackToAi(conversation.id))}
               >
                 Hand Back to AI
@@ -171,7 +175,7 @@ export function ConversationDetailClient({
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
             {messages.length === 0 ? (
-              <p className="py-16 text-center text-sm text-bb-text-3">No messages yet. Send the first one below.</p>
+              <p className="py-16 text-center text-sm text-bb-text-3">No messages yet. Initial outreach requires approval from the lead page.</p>
             ) : (
               messages.map((msg) => (
                 <div key={msg.id} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
@@ -179,7 +183,7 @@ export function ConversationDetailClient({
                     <div className={`mb-1 flex items-center gap-2 text-xs text-bb-text-3 ${msg.direction === "outbound" ? "justify-end" : ""}`}>
                       <span className="capitalize">{SENDER_LABEL[msg.sender_type] ?? msg.sender_type}</span>
                       <span>{formatDate(msg.created_at)}</span>
-                      {msg.status === "failed" ? <span className="font-medium text-bb-rose">Failed to send</span> : null}
+                      {msg.status === "failed" ? <span className="font-medium text-bb-rose">Send not confirmed</span> : null}
                     </div>
                     <div
                       className={`rounded-2xl px-4 py-3 text-sm leading-relaxed text-bb-text ${
@@ -211,7 +215,7 @@ export function ConversationDetailClient({
               className="w-full resize-none rounded-xl border border-bb-border bg-bb-navy-3 px-4 py-3 text-sm text-bb-text outline-none placeholder:text-bb-text-3 focus:border-bb-indigo"
             />
             <p className="mt-1.5 text-xs text-bb-text-3">
-              Sends for real over {conversation.channel} and takes over this conversation from the AI.
+              Approve one reply to {recipient ?? "a missing recipient"} via {conversation.channel} and take over from AI. A verified inbound message within 24 hours is required.
             </p>
             {sendResult && !sendResult.ok ? (
               <p className="mt-1 text-xs text-bb-rose">{SEND_ERROR_LABELS[sendResult.code] ?? sendResult.message}</p>
@@ -224,6 +228,9 @@ export function ConversationDetailClient({
                   startSendTransition(async () => {
                     const formData = new FormData();
                     formData.set("body", reply);
+                    formData.set("approvedTo", recipient ?? "");
+                    formData.set("channel", conversation.channel);
+                    formData.set("event", [...messages].reverse().find((m) => m.direction === "inbound")?.id ?? "");
                     const result = await sendMessage(conversation.id, formData);
                     setSendResult(result);
                     if (result.ok) setReply("");

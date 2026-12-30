@@ -1,5 +1,7 @@
 "use server";
 
+import { approvingUser, checkCommunication } from "@/lib/communication-safety";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ProspectResearchResult } from "@/lib/ai/agents/prospect-research";
@@ -312,7 +314,7 @@ export type SendOutreachResult =
  */
 export async function sendLeadOutreachAction(
   leadId: string,
-  input: { subject: string; body: string; idempotencyKey: string }
+  input: { subject: string; body: string; idempotencyKey: string; approvedTo: string; campaign: string | null }
 ): Promise<SendOutreachResult> {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) return { ok: false, code: "unauthenticated", message: "Sign in to a workspace to send outreach." };
@@ -327,8 +329,18 @@ export async function sendLeadOutreachAction(
     return { ok: false, code: "missing_email", message: "No email address is on file for this lead — add one before sending." };
   }
 
+  if (!input.campaign || input.approvedTo !== identity.email || !input.idempotencyKey || !["admin", "owner"].includes(currentOrg.role)) {
+    return { ok: false, code: "send_failed", message: "Owner or admin approval of the current campaign and recipient is required." };
+  }
+  const actor = await approvingUser();
+  if (!actor) return { ok: false, code: "unauthenticated", message: "Sign in again." };
   const conversation = await ensureConversation(supabase, currentOrg.organizationId, leadId, "email");
-  const conversationId = conversation.ok ? conversation.conversationId : null;
+  if (!conversation.ok) return { ok: false, code: "send_failed", message: conversation.message };
+  const conversationId = conversation.conversationId;
+  const intent = { kind: "initial", org: currentOrg.organizationId, actor, campaign: input.campaign, lead: leadId,
+    conversation: conversationId, channel: "email", recipient: identity.email, approved: true } as const;
+  const blocked = await checkCommunication(intent);
+  if (blocked) return { ok: false, code: "send_failed", message: blocked };
 
   // Reserve the idempotency key with a row BEFORE calling Gmail — status
   // starts null ("in flight"), resolved to sent/failed below. This is what
@@ -370,14 +382,14 @@ export async function sendLeadOutreachAction(
       return {
         ok: false,
         code: "send_failed",
-        message: "This send is already in progress or already failed once — regenerate and send again rather than retrying the same attempt.",
+        message: "This send is already in progress or was previously attempted. Check delivery before retrying.",
       };
     }
     return { ok: false, code: "send_failed", message: reserveError?.message ?? "Could not record this send attempt." };
   }
 
   const agentRun = await createAgentRun(currentOrg.organizationId, "outreach_send", { leadId, channel: "email" } as unknown as Json);
-  const result = await sendGmailMessage({ organizationId: currentOrg.organizationId, to: identity.email, subject: input.subject, body });
+  const result = await sendGmailMessage({ dispatch: { ...intent, attempt: reserved.id }, organizationId: currentOrg.organizationId, to: identity.email, subject: input.subject, body });
 
   if (!result.ok) {
     await supabase

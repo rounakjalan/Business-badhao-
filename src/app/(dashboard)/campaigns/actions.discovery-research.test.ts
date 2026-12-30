@@ -233,7 +233,7 @@ function seedTables(): Tables {
         organization_id: "org-1",
         name: "Pune Web Design Push",
         objective: "Find web design agencies",
-        ideal_customer_profile_id: "icp-1",
+        status: "active", acquisition_authorized: true, discovery_state: "scheduled", ideal_customer_profile_id: "icp-1",
       },
     ],
     ideal_customer_profiles: [{ id: "icp-1", organization_id: "org-1", criteria: { location: "Pune", industry: "Web Design" } }],

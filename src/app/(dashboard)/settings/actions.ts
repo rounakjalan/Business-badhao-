@@ -1,5 +1,7 @@
 "use server";
 
+import { canManageAutomation } from "@/lib/automation-authority";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { disconnectAccount } from "@/lib/gmail/tokens";
@@ -70,6 +72,7 @@ export async function updateOrganization(formData: FormData) {
 export async function disconnectGmailAction() {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
+  if (!canManageAutomation(currentOrg)) redirect("/settings?tab=Integrations");
 
   await disconnectAccount(currentOrg.organizationId);
 
@@ -81,6 +84,7 @@ export async function disconnectGmailAction() {
 export async function disconnectInstagramAction() {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
+  if (!canManageAutomation(currentOrg)) redirect("/settings?tab=Integrations");
 
   await disconnectInstagramAccount(currentOrg.organizationId);
 
@@ -248,6 +252,7 @@ export async function testInstagramDiscoveryConnectionAction() {
 export async function connectWhatsAppAction(formData: FormData) {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
+  if (!canManageAutomation(currentOrg)) redirect("/settings?tab=Integrations");
 
   const phoneNumberId = String(formData.get("phoneNumberId") ?? "").trim();
   const accessToken = String(formData.get("accessToken") ?? "").trim();
@@ -293,6 +298,7 @@ export async function connectWhatsAppAction(formData: FormData) {
 export async function updateWhatsAppTemplateAction(formData: FormData) {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
+  if (!canManageAutomation(currentOrg)) redirect("/settings?tab=Integrations");
 
   const templateName = String(formData.get("templateName") ?? "").trim();
   const templateLanguage = String(formData.get("templateLanguage") ?? "").trim() || "en_US";
@@ -310,6 +316,7 @@ export async function updateWhatsAppTemplateAction(formData: FormData) {
 export async function disconnectWhatsAppAction() {
   const currentOrg = await getCurrentOrg();
   if (!currentOrg) redirect("/login");
+  if (!canManageAutomation(currentOrg)) redirect("/settings?tab=Integrations");
 
   await disconnectWhatsAppAccount(currentOrg.organizationId);
 

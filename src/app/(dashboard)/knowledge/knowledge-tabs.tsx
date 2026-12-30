@@ -62,6 +62,7 @@ export function KnowledgeTabs({
   faqs,
   policies,
   aiRules,
+  canManageRules,
   actions,
 }: {
   error?: string;
@@ -73,6 +74,7 @@ export function KnowledgeTabs({
   faqs: Faq[];
   policies: Policy[];
   aiRules: AiRules | null;
+  canManageRules: boolean;
   actions: Actions;
 }) {
   const [tab, setTab] = useState<Tab>((initialTab && SLUG_TAB[initialTab]) || "Business Profile");
@@ -120,7 +122,7 @@ export function KnowledgeTabs({
       {tab === "Policies" ? (
         <PoliciesTab policies={policies} onCreate={actions.createPolicy} onUpdate={actions.updatePolicy} onDelete={actions.deletePolicy} />
       ) : null}
-      {tab === "AI Communication Rules" ? <AiRulesTab rules={aiRules} action={actions.updateAiCommunicationRules} /> : null}
+      {tab === "AI Communication Rules" ? <fieldset disabled={!canManageRules}>{!canManageRules && <p>Only owners and admins can edit these rules.</p>}<AiRulesTab rules={aiRules} action={actions.updateAiCommunicationRules} /></fieldset> : null}
     </div>
   );
 }

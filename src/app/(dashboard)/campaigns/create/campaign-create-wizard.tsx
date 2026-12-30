@@ -426,6 +426,7 @@ export function CampaignCreateWizard({ error }: { error?: string }) {
             <Row label="Target Audience" val={targetAudience || "—"} />
             <Row label="ICP" val={icp ? icp.targetCustomer : "Not generated"} />
           </div>
+          <p className="text-sm text-bb-text-3">Launching authorizes acquisition and AI replies to eligible inbound messages. The scheduler stays paused. Automatic initial WhatsApp is off by default. Only owners and admins can launch.</p>
           <form action={createCampaign} className="flex justify-center gap-3">
             <input type="hidden" name="name" value={name} />
             <input type="hidden" name="objective" value={objective} />

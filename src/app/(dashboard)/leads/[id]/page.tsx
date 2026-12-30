@@ -1,3 +1,4 @@
+import { CommunicationPermissions } from "./communication-permissions";
 import { notFound } from "next/navigation";
 import { LeadDetailTabs } from "@/app/(dashboard)/leads/[id]/lead-detail-tabs";
 import { getBusinessContext, isBusinessContextEmpty } from "@/lib/business-context";
@@ -60,6 +61,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   const recipientEmail = identity.email;
 
   return (
+    <>
+    <CommunicationPermissions lead={id} identity={identity} />
     <LeadDetailTabs
       lead={{ ...lead, research_status: researchStatus, research_error: researchError }}
       leadName={primaryContact?.full_name ?? prospect.data?.company_name ?? "Unnamed lead"}
@@ -78,5 +81,6 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
       tasks={tasks.data ?? []}
       deals={deals.data ?? []}
     />
+    </>
   );
 }

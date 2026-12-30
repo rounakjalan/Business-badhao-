@@ -1,3 +1,4 @@
+vi.mock("@/lib/communication-safety", () => ({ checkCommunication: async () => null, approvingUser: async () => "actor" }));
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Gmail regression coverage for the one behavior change made while building
@@ -116,7 +117,7 @@ describe("sendLeadOutreachAction — Gmail regression: marks the lead contacted 
     const tables = seedTables();
     vi.mocked(createClient).mockResolvedValue(createFakeSupabase(tables));
 
-    const result = await sendLeadOutreachAction("lead-1", { subject: "Hello", body: "Hi there", idempotencyKey: "key-1" });
+    const result = await sendLeadOutreachAction("lead-1", { subject: "Hello", body: "Hi there", approvedTo: "priya@brightpixel.in", campaign: "campaign-1", idempotencyKey: "key-1" });
 
     expect(result.ok).toBe(true);
     const lead = (tables.leads as (Row & { status: string })[])[0];
@@ -130,7 +131,7 @@ describe("sendLeadOutreachAction — Gmail regression: marks the lead contacted 
     const tables = seedTables();
     vi.mocked(createClient).mockResolvedValue(createFakeSupabase(tables));
 
-    const result = await sendLeadOutreachAction("lead-1", { subject: "Hello", body: "Hi there", idempotencyKey: "key-2" });
+    const result = await sendLeadOutreachAction("lead-1", { subject: "Hello", body: "Hi there", approvedTo: "priya@brightpixel.in", campaign: "campaign-1", idempotencyKey: "key-2" });
 
     expect(result.ok).toBe(false);
     const lead = (tables.leads as (Row & { status: string })[])[0];

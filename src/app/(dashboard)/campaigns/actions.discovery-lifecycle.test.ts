@@ -231,7 +231,7 @@ function stubPipeline(available: number) {
 
 function seedTables(): Tables {
   return {
-    campaigns: [{ id: "campaign-1", organization_id: "org-1", name: "Retail Push", objective: "Find retail businesses", ideal_customer_profile_id: "icp-1" }],
+    campaigns: [{ id: "campaign-1", organization_id: "org-1", name: "Retail Push", objective: "Find retail businesses", status: "active", acquisition_authorized: true, discovery_state: "scheduled", ideal_customer_profile_id: "icp-1" }],
     ideal_customer_profiles: [{ id: "icp-1", organization_id: "org-1", criteria: { location: "Pune", industry: "Retail" } }],
   };
 }
@@ -240,6 +240,15 @@ const ENV_KEYS = ["TAVILY_API_KEY", "EXA_API_KEY", "OPENROUTER_API_KEY", "OPENRO
 const savedEnv: Record<string, string | undefined> = {};
 
 describe("startLeadDiscoveryAction — target-based, durable, resumable discovery (STEP 7)", () => {
+  it.each(["draft", "planning", "paused", "stopped"])("blocks a direct discovery request for %s", async (status) => {
+    const tables = seedTables();
+    if (status === "stopped") tables.campaigns[0].discovery_state = status;
+    else tables.campaigns[0].status = status;
+    vi.mocked(createClient).mockResolvedValue(createFakeSupabase(tables));
+    expect(await startLeadDiscoveryAction("campaign-1")).toMatchObject({ ok: false, code: "unauthorized" });
+    expect(tables.agent_runs ?? []).toHaveLength(0);
+  });
+
   beforeEach(() => {
     for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
     process.env.TAVILY_API_KEY = "test-tavily-key";

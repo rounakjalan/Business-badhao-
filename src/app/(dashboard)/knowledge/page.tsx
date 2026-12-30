@@ -59,6 +59,7 @@ export default async function KnowledgePage({
       faqs={faqs.data ?? []}
       policies={policies.data ?? []}
       aiRules={aiRules.data ?? null}
+      canManageRules={["admin", "owner"].includes(currentOrg.role)}
       actions={{
         updateBusinessProfile,
         createProductService,

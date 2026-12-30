@@ -13,7 +13,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   const supabase = await createClient();
   const { data: campaign } = await supabase
     .from("campaigns")
-    .select("id, name, objective, description, target_audience, status, created_at, ideal_customer_profile_id, whatsapp_auto_outreach_enabled")
+    .select("id, name, objective, description, target_audience, status, created_at, ideal_customer_profile_id, whatsapp_auto_outreach_enabled, whatsapp_authorized, acquisition_authorized")
     .eq("id", id)
     .eq("organization_id", currentOrg.organizationId)
     .maybeSingle();
@@ -54,7 +54,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
 
   return (
     <CampaignDetailTabs
-      campaign={campaign}
+      campaign={{ ...campaign, canManage: ["admin", "owner"].includes(currentOrg.role) }}
       icp={icp}
       leadCount={leadCount}
       scoredCount={scoredCount}

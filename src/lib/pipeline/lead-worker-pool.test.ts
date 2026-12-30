@@ -20,7 +20,7 @@ import { createLeadWorkerPool } from "@/lib/pipeline/lead-worker-pool";
 const supabase = {} as never; // Never actually queried by the pool itself — every DB call lives inside the (mocked) lead-pipeline functions, except runOneLead's own "is this lead already completed" pre-check.
 
 function baseParams(overrides: Partial<Parameters<typeof createLeadWorkerPool>[0]> = {}) {
-  return { supabase, organizationId: "org-1", startedAtMs: Date.now(), budgetMs: 60_000, ...overrides };
+  return { supabase, campaignId: "campaign-1", organizationId: "org-1", startedAtMs: Date.now(), budgetMs: 60_000, ...overrides };
 }
 
 /** A controllable "researchLead" that resolves after `ms`, tracking concurrent in-flight calls. */
@@ -42,13 +42,28 @@ describe("createLeadWorkerPool", () => {
     vi.mocked(qualifyLead).mockImplementation(async () => ({ ok: true, qualification: { recommendedStatus: "qualifying" } }) as never);
     vi.mocked(sendAutomaticWhatsAppOutreach).mockImplementation(async () => ({ attempted: false, channel: "none", reason: "not_found" }) as never);
     (supabase as unknown as { from: () => unknown }).from = () => ({
-      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { research_status: "pending" } }) }) }) }),
+      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { campaign_id: "campaign-1", status: "active", acquisition_authorized: true, research_status: "pending" } }) }) }) }),
     });
   });
 
   afterEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+  });
+
+  it("stops before qualification when the campaign pauses during research", async () => {
+    const pool = createLeadWorkerPool(baseParams());
+    vi.mocked(researchLead).mockImplementationOnce(async () => {
+      (supabase as unknown as { from: () => unknown }).from = () => ({
+        select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { status: "paused" } }) }) }) }),
+      });
+      return { ok: true, research: {} } as never;
+    });
+    pool.enqueue("synthetic");
+    await pool.drain();
+    expect(researchLead).toHaveBeenCalledOnce();
+    expect(qualifyLead).not.toHaveBeenCalled();
+    expect(sendAutomaticWhatsAppOutreach).not.toHaveBeenCalled();
   });
 
   it("enqueue() returns immediately without waiting for the research call itself", async () => {
@@ -189,7 +204,7 @@ describe("createLeadWorkerPool", () => {
 
   it("a lead already researched (research_status: 'completed') is never re-researched — only qualification runs", async () => {
     (supabase as unknown as { from: () => unknown }).from = () => ({
-      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { research_status: "completed" } }) }) }) }),
+      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { campaign_id: "campaign-1", status: "active", acquisition_authorized: true, research_status: "completed" } }) }) }) }),
     });
 
     const pool = createLeadWorkerPool(baseParams());
