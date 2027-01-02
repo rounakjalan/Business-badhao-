@@ -33,6 +33,7 @@ type OpenAiCompatibleChatResponse = {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
+    cost?: number;
   };
   /**
    * OpenRouter (and providers behind it) sometimes report a failure this
@@ -81,30 +82,31 @@ function toWireMessage(message: AiCompletionRequest["messages"][number]) {
 
 /** Shared by both a real non-2xx HTTP status and an error code embedded in an HTTP-200 body. */
 function mapErrorCodeToAiError(provider: AiProviderName, code: number, message: string): AiError {
-  if (code === 401 || code === 403) {
+  const details = message;
+  message = provider + " HTTP " + code;
+  if (code === 402 || /insufficient (?:funds|credits)|more credits|credit balance/i.test(details)) return new AiError({ code: "insufficient_credits", provider, message, statusCode: code });
+  if (code === 403) return new AiError({ code: "access_denied", provider, message, statusCode: code });
+  if (code === 401) {
     return new AiError({ code: "invalid_api_key", provider, message, statusCode: code });
   }
-  if (code === 404) {
+  if (code === 404 || (code === 400 && /model.*(unavailable|not found|not a valid|does not exist)|invalid model/i.test(details))) {
     return new AiError({ code: "model_not_found", provider, message, statusCode: code });
   }
-  if (code === 429 || code === 413) {
-    // 413 is Groq's shape for a tokens-per-minute overage ("Request too
-    // large ... on tokens per minute (TPM)") — a time-based limit, so it
-    // belongs with rate_limited (retryable) rather than a permanent error.
-    // These responses say how long the window needs to clear; carry that
-    // through so the retry waits that long instead of giving up early.
+  if (code === 413 || (code === 429 && /request too large|exceeds (the )?(maximum|limit)/i.test(details)) || (code === 400 && /context length|token limit/i.test(details))) return new AiError({ code: "token_limit", provider, message, statusCode: code });
+  if (code === 408) return new AiError({ code: "timeout", provider, message, statusCode: code });
+  if (code === 429) {
     return new AiError({
       code: "rate_limited",
       provider,
       message,
       statusCode: code,
-      retryAfterMs: parseRetryAfterMs(message),
+      retryAfterMs: parseRetryAfterMs(details),
     });
   }
   if (code >= 500) {
     return new AiError({ code: "provider_unavailable", provider, message, statusCode: code });
   }
-  return new AiError({ code: "unknown", provider, message, statusCode: code });
+  return new AiError({ code: code >= 400 ? "invalid_request" : "unknown", provider, message, statusCode: code });
 }
 
 /**
@@ -122,11 +124,11 @@ function isTransientJsonGenerationFailure(status: number, bodyText: string): boo
 }
 
 function mapHttpErrorToAiError(provider: AiProviderName, status: number, bodyText: string): AiError {
-  const snippet = bodyText.slice(0, 300);
+  const snippet = bodyText.slice(0, 1500);
   const message = `${provider} returned HTTP ${status}: ${snippet}`;
 
   if (isTransientJsonGenerationFailure(status, bodyText)) {
-    return new AiError({ code: "malformed_response", provider, message, statusCode: status });
+    return new AiError({ code: "malformed_response", provider, message: provider + " JSON generation failed", statusCode: status });
   }
 
   return mapErrorCodeToAiError(provider, status, message);
@@ -169,7 +171,7 @@ export async function callOpenAiCompatibleChat(
   request: AiCompletionRequest
 ): Promise<AiCompletionResponse> {
   const model = request.model ?? cfg.defaultModel;
-  const timeoutMs = request.timeoutMs ?? 20_000;
+  const timeoutMs = Math.max(1, Math.floor(request.timeoutMs ?? 20_000));
   const startedAt = Date.now();
 
   let response: Response;
@@ -193,7 +195,7 @@ export async function callOpenAiCompatibleChat(
         // when diagnosing a malformed_response failure.
         stream: false,
         ...(request.tools && request.tools.length > 0 ? { tools: toOpenAiToolSchema(request.tools) } : {}),
-        ...(request.responseFormat === "json" ? { response_format: { type: "json_object" } } : {}),
+        ...(request.responseFormat === "json" && model !== "nvidia/nemotron-3-ultra-550b-a55b:free" ? { response_format: { type: "json_object" } } : {}),
         ...cfg.extraBody,
       }),
       signal: AbortSignal.timeout(timeoutMs),
@@ -210,72 +212,39 @@ export async function callOpenAiCompatibleChat(
     });
   }
 
-  const latencyMs = Date.now() - startedAt;
-  // Read the body exactly once, as text, regardless of outcome — this is
-  // what lets a JSON-parse failure below still report the real status,
-  // content-type, requested model, and raw body instead of discarding
-  // that evidence the moment response.json() would have thrown. None of
-  // this is ever shown to the end user (see USER_SAFE_MESSAGES in
-  // hermes-service.ts) — the message text reaches agent_runs.output for
-  // diagnosis; the console.error calls below additionally put the same
-  // evidence in Vercel's runtime logs.
-  const contentType = response.headers.get("content-type") ?? "unknown";
   const rawBody = await readResponseBody(response, cfg.providerName, timeoutMs);
-  const bodySnippet = rawBody.slice(0, 1000) || "(empty)";
-  const diagnostics = `HTTP ${response.status}, content-type: ${contentType}, model requested: ${model}. Raw body (first 1000 chars): ${bodySnippet}`;
-
-  if (!response.ok) {
-    throw mapHttpErrorToAiError(cfg.providerName, response.status, rawBody);
+  const latencyMs = Date.now() - startedAt;
+  const contentType = response.headers.get("content-type")?.split(";")[0] ?? "unknown";
+  const diagnostics = "HTTP " + response.status + ", content-type: " + contentType + ", model requested: " + model;
+  function withHeaders(error: AiError) {
+    const value = response.headers.get("retry-after");
+    if (!value || !error.retryable) return error;
+    const wait = /^\d+(\.\d+)?$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+    if (!Number.isFinite(wait) || wait < 0) return error;
+    return new AiError({ code: error.code, provider: error.provider, statusCode: error.statusCode, message: error.message, retryAfterMs: Math.ceil(wait) });
   }
-
+  if (!response.ok) throw withHeaders(mapHttpErrorToAiError(cfg.providerName, response.status, rawBody));
   let data: OpenAiCompatibleChatResponse;
   try {
-    data = JSON.parse(rawBody) as OpenAiCompatibleChatResponse;
-  } catch (cause) {
-    console.error(`[ai] ${cfg.providerName} returned a non-JSON response`, {
-      status: response.status,
-      contentType,
-      model,
-      bodySnippet,
-    });
-    throw new AiError({
-      code: "malformed_response",
-      provider: cfg.providerName,
-      message: `${cfg.providerName} returned a non-JSON response. ${diagnostics}`,
-      cause,
-    });
+    data = JSON.parse(rawBody);
+    if (!data || typeof data !== "object") throw Error();
+  } catch {
+    throw new AiError({ code: "malformed_response", provider: cfg.providerName, message: diagnostics });
   }
-
   if (data.error) {
-    console.error(`[ai] ${cfg.providerName} returned an embedded error in an HTTP ${response.status} response`, {
-      status: response.status,
-      contentType,
-      model,
-      bodySnippet,
-    });
-    const embeddedCode = typeof data.error.code === "number" ? data.error.code : response.status;
-    throw mapErrorCodeToAiError(
-      cfg.providerName,
-      embeddedCode,
-      `${cfg.providerName} returned an upstream error: ${data.error.message ?? "no message"}. ${diagnostics}`
-    );
+    const code = Number(data.error.code);
+    throw withHeaders(mapErrorCodeToAiError(cfg.providerName, Number.isInteger(code) ? code : 0, data.error.message ?? ""));
   }
-
   const choice = data.choices?.[0];
-  const text = choice?.message?.content?.trim() || null;
-  const toolCalls = (choice?.message?.tool_calls ?? []).map((call) => ({
+  const text = typeof choice?.message?.content === "string" ? choice.message.content.trim() || null : null;
+  const toolCalls = (Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : []).filter((call) => call && typeof call.id === "string").map((call) => ({
     id: call.id,
     name: call.function?.name ?? "",
     arguments: call.function?.arguments ?? "{}",
   }));
 
   if (!text && toolCalls.length === 0) {
-    console.error(`[ai] ${cfg.providerName} returned an empty completion`, {
-      status: response.status,
-      contentType,
-      model,
-      bodySnippet,
-    });
+    // Never expose upstream bodies, including echoed prompts and credentials.
     throw new AiError({
       code: "malformed_response",
       provider: cfg.providerName,
@@ -283,15 +252,19 @@ export async function callOpenAiCompatibleChat(
     });
   }
 
+  const actual = typeof data.model === "string" && /^[a-z0-9._~:/-]{1,180}$/i.test(data.model.trim()) ? data.model.trim() : null;
+  const tokens = (value?: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
   return {
     text,
     provider: cfg.providerName,
-    model: data.model ?? model,
+    model: actual ?? model,
+    reportedModel: actual !== null,
     finishReason: choice?.finish_reason ?? null,
     usage: {
-      inputTokens: data.usage?.prompt_tokens ?? null,
-      outputTokens: data.usage?.completion_tokens ?? null,
-      totalTokens: data.usage?.total_tokens ?? null,
+      ...(typeof data.usage?.cost === "number" && Number.isFinite(data.usage.cost) && data.usage.cost >= 0 ? { costUsd: data.usage.cost } : {}),
+      inputTokens: tokens(data.usage?.prompt_tokens),
+      outputTokens: tokens(data.usage?.completion_tokens),
+      totalTokens: tokens(data.usage?.total_tokens),
     },
     toolCalls,
     requestId: data.id ?? null,

@@ -201,7 +201,7 @@ function stubRealPipeline() {
         const userPrompt = String(body.messages?.[1]?.content ?? "");
         if (systemPrompt.includes("AI research agent")) return openRouterResponse(VALID_RESEARCH);
         if (systemPrompt.includes("AI lead-qualification engine")) return openRouterResponse(VALID_QUALIFICATION);
-        if (userPrompt.includes("CANDIDATE PROSPECTS TO REVIEW")) return openRouterResponse({ accepted: [CANDIDATE] }, "nousresearch/hermes-4-70b");
+        if (userPrompt.includes("CANDIDATE PROSPECTS TO REVIEW")) return openRouterResponse({ accepted: [CANDIDATE] }, "google/gemma-4-31b-it:free");
         if (userPrompt.includes("REAL SEARCH RESULTS")) return openRouterResponse({ prospects: [CANDIDATE] });
         return openRouterResponse({ queries: ["web design clients Pune"] });
       }

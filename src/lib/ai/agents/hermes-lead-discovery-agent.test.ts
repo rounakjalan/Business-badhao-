@@ -102,7 +102,7 @@ describe("HermesLeadDiscoveryAgent — genuine orchestration, not a renamed runH
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -118,14 +118,14 @@ describe("HermesLeadDiscoveryAgent — genuine orchestration, not a renamed runH
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
     expect(result.ok).toBe(true);
     const calls = vi.mocked(runHermesCompletion).mock.calls.map((c) => c[0]);
     expect(calls[2].agentType).toBe("lead_discovery_hermes_review");
-    expect(calls[2].model).toBe("nousresearch/hermes-3-llama-3.1-70b");
+    expect(calls[2].model).toBe("google/gemma-4-31b-it:free");
     // Distinct from what the planning/extraction calls ask for — not merely
     // a different agentType label on the same requested model.
     expect(calls[2].model).not.toBe(calls[0].modelByProvider?.openrouter);
@@ -173,7 +173,7 @@ describe("HermesLeadDiscoveryAgent — genuine orchestration, not a renamed runH
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate(), dup] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate(), dup] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate(), dup] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -223,7 +223,7 @@ describe("HermesLeadDiscoveryAgent — genuine orchestration, not a renamed runH
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur", "boutique clothing shops Jaipur", "textile wholesalers Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -258,7 +258,7 @@ describe("HermesLeadDiscoveryAgent — Independent Hermes Reviewer verification 
       .mockResolvedValueOnce(hermesOk({ prospects: [kept, rejected] }))
       // The Reviewer's own JSON only accepts `kept` — a real, independent
       // narrowing decision, not an echo of its input.
-      .mockResolvedValueOnce(hermesOk({ accepted: [kept] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [kept] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -274,7 +274,7 @@ describe("HermesLeadDiscoveryAgent — Independent Hermes Reviewer verification 
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
       // The Reviewer answers, but with text that isn't the expected JSON shape.
-      .mockResolvedValueOnce({ ok: true as const, text: "not valid json at all", provider: "openrouter" as const, model: "nousresearch/hermes-3-llama-3.1-70b" });
+      .mockResolvedValueOnce({ ok: true as const, text: "not valid json at all", provider: "openrouter" as const, model: "google/gemma-4-31b-it:free" });
 
     const result = await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -293,7 +293,7 @@ describe("HermesLeadDiscoveryAgent — Independent Hermes Reviewer verification 
       // Reviewer's primary model fails...
       .mockResolvedValueOnce({ ok: false, code: "model_not_found", message: "primary reviewer model unavailable" })
       // ...and its own named fallback (never Groq) answers.
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-4-405b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-26b-a4b-it:free"));
 
     await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -303,8 +303,8 @@ describe("HermesLeadDiscoveryAgent — Independent Hermes Reviewer verification 
       expect(call.modelProviders).toEqual(["openrouter"]);
       expect(call.model).not.toBe("nvidia/nemotron-3-ultra-550b-a55b:free");
     }
-    expect(reviewerCalls[0].model).toBe("nousresearch/hermes-3-llama-3.1-70b");
-    expect(reviewerCalls[1].model).toBe("nousresearch/hermes-4-405b");
+    expect(reviewerCalls[0].model).toBe("google/gemma-4-31b-it:free");
+    expect(reviewerCalls[1].model).toBe("google/gemma-4-26b-a4b-it:free");
   });
 
   it("the Reviewer is invoked as its own, separately-agentType-tagged call — distinct from the planning and extraction calls — carrying the real extracted candidates and real search evidence, not a relabeled copy of an earlier request", async () => {
@@ -312,7 +312,7 @@ describe("HermesLeadDiscoveryAgent — Independent Hermes Reviewer verification 
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 
@@ -385,7 +385,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["schools in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate(), secondSourceCandidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate(), secondSourceCandidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate(), secondSourceCandidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(primaryTool, [secondTool]).discover(criteria);
 
@@ -410,7 +410,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["schools in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(primaryTool, [failingSecondTool]).discover(criteria);
 
@@ -428,7 +428,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["schools in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(primaryTool, [timingOutSecondTool]).discover(criteria);
 
@@ -443,7 +443,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["schools in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(primaryTool, [emptySecondTool]).discover(criteria);
 
@@ -458,7 +458,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["schools in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [secondSourceCandidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [secondSourceCandidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [secondSourceCandidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(failingPrimaryTool, [secondTool]).discover(criteria);
 
@@ -474,7 +474,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["schools in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [ungroundedCandidate] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [ungroundedCandidate] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [ungroundedCandidate] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(primaryTool, [secondTool]).discover(criteria);
 
@@ -492,7 +492,7 @@ describe("HermesLeadDiscoveryAgent — generic additive second-source orchestrat
     vi.mocked(runHermesCompletion)
       .mockResolvedValueOnce(hermesOk({ queries: ["retail store owners in Jaipur"] }))
       .mockResolvedValueOnce(hermesOk({ prospects: [candidate()] }))
-      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "nousresearch/hermes-3-llama-3.1-70b"));
+      .mockResolvedValueOnce(hermesOk({ accepted: [candidate()] }, "google/gemma-4-31b-it:free"));
 
     const result = await new HermesLeadDiscoveryAgent(tool).discover(criteria);
 

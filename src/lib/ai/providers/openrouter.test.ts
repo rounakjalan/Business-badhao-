@@ -98,12 +98,12 @@ describe("OpenRouterProvider", () => {
 
   it.each([
     [401, "invalid_api_key"],
-    [403, "invalid_api_key"],
+    [403, "access_denied"],
     [404, "model_not_found"],
     [429, "rate_limited"],
     [500, "provider_unavailable"],
     [503, "provider_unavailable"],
-    [418, "unknown"],
+    [418, "invalid_request"],
   ] as const)("maps HTTP %i to AiError code %s", async (status, expectedCode) => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response("provider error body", { status }));
 
@@ -161,7 +161,7 @@ describe("OpenRouterProvider", () => {
     });
   });
 
-  it("captures status, content-type, requested model, and raw body in the malformed-response error message", async () => {
+  it("captures status, content-type, requested model, without raw body in the malformed-response error message", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response("<html>upstream error</html>", { status: 200, headers: { "content-type": "text/html" } })
     );
@@ -171,7 +171,7 @@ describe("OpenRouterProvider", () => {
     expect(error.message).toContain("HTTP 200");
     expect(error.message).toContain("content-type: text/html");
     expect(error.message).toContain(`model requested: ${DEFAULT_OPENROUTER_MODEL}`);
-    expect(error.message).toContain("<html>upstream error</html>");
+    expect(error.message).not.toContain("<html>upstream error</html>");
   });
 
   it("captures diagnostics for an empty completion too, not just unparsable JSON", async () => {
@@ -194,7 +194,8 @@ describe("OpenRouterProvider", () => {
     const error = await new OpenRouterProvider().complete(baseRequest).catch((e) => e);
 
     expect(error.code).toBe("provider_unavailable");
-    expect(error.message).toContain("Upstream error from Nvidia: Service temporarily overloaded");
+    expect(error.message).toContain("HTTP 502");
+    expect(error.message).not.toContain("Upstream error from Nvidia: Service temporarily overloaded");
   });
 
   it("falls back to unknown for an embedded error with a non-numeric code", async () => {

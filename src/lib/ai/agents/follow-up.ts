@@ -70,6 +70,7 @@ export async function runFollowUp(input: FollowUpInput): Promise<FollowUpResult>
     maxTokens: 500,
     temperature: 0.5,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, FollowUpPlanSchema).ok,
   });
 
   if (!result.ok) {

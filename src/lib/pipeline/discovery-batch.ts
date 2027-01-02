@@ -1,4 +1,5 @@
 import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   getDiscoveryProvider,
@@ -158,6 +159,28 @@ async function persistDiscoveredProspect(
     contactOutcome = { contacts: null, status: "not_found", instagram: { attempted: false, reason: "no_handle" } };
   }
 
+  const evidence = mergeContactIntoRawData(
+    {
+      location: prospect.location,
+      industry: prospect.industry,
+      businessType: prospect.businessType,
+      matchedIcpCriteria: prospect.matchedIcpCriteria,
+      evidenceSnippet: prospect.evidenceSnippet,
+      sourceUrl: prospect.sourceUrl,
+      searchQuery: prospect.searchQuery,
+      // The real tool that found THIS candidate ("tavily" or "exa" —
+      // distinct because a specific hit may have been served by Exa's
+      // same-query fallback even though the batch-level provider is
+      // always "tavily"; see SearchHit.source/finalizeDiscoveryResult in
+      // discovery.ts). Falls back to the batch-level provider name only
+      // for a candidate somehow missing it (shouldn't happen for a real
+      // discover() result; finalizeDiscoveryResult always sets it).
+      discoverySource: prospect.sourceProvider ?? discoverySourceName,
+      independentReview: prospect.independentReview ?? { status: "unreviewed" },
+      discoveredAt: new Date().toISOString(),
+    },
+    contactOutcome
+  ) as unknown as Json;
   const { data: leadId, error } = await supabase.rpc("save_discovered_lead", {
     org: organizationId,
     campaign: campaignId,
@@ -166,30 +189,21 @@ async function persistDiscoveredProspect(
     contact_email: prospect.email ?? contactOutcome.contacts?.email?.value ?? null,
     contact_phone: prospect.phone ?? contactOutcome.contacts?.phone?.value ?? null,
     site: prospect.website,
-    evidence: mergeContactIntoRawData(
-      {
-        location: prospect.location,
-        industry: prospect.industry,
-        businessType: prospect.businessType,
-        matchedIcpCriteria: prospect.matchedIcpCriteria,
-        evidenceSnippet: prospect.evidenceSnippet,
-        sourceUrl: prospect.sourceUrl,
-        searchQuery: prospect.searchQuery,
-        // The real tool that found THIS candidate ("tavily" or "exa" —
-        // distinct because a specific hit may have been served by Exa's
-        // same-query fallback even though the batch-level provider is
-        // always "tavily"; see SearchHit.source/finalizeDiscoveryResult in
-        // discovery.ts). Falls back to the batch-level provider name only
-        // for a candidate somehow missing it (shouldn't happen for a real
-        // discover() result; finalizeDiscoveryResult always sets it).
-        discoverySource: prospect.sourceProvider ?? discoverySourceName,
-        discoveredAt: new Date().toISOString(),
-      },
-      contactOutcome
-    ) as unknown as Json,
+    evidence,
   });
   if (error?.code === "23505") return null;
   if (error || !leadId) return { error: "Could not save the discovered prospect and lead." };
+
+  if (prospect.independentReview?.status === "verified") {
+    try {
+      const receipt = await createAdminClient()?.rpc("attest_review", {
+        org: organizationId, lead: leadId, campaign: campaignId, company: prospect.companyName, site: prospect.website, evidence,
+      });
+      if (!receipt?.data) console.warn("[discovery] Independent review not attested. Automatic outreach blocked.");
+    } catch {
+      console.warn("[discovery] Review storage unavailable. Automatic outreach blocked.");
+    }
+  }
 
   if (agentRun) {
     await recordAgentAction({
@@ -350,6 +364,7 @@ export async function runBatchedDiscovery(params: BatchDiscoveryParams): Promise
         campaignObjective,
         icpCriteria,
         businessContext,
+        deadlineMs: startedAtMs + budgetMs - 5_000,
         excludeQueries: allQueriesTried.length > 0 ? [...allQueriesTried] : undefined,
       },
       trackingClient

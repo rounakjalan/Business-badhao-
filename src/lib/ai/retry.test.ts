@@ -107,7 +107,7 @@ describe("withRetry", () => {
     randomSpy.mockRestore();
   });
 
-  it("ignores an implausibly long provider wait rather than holding the request open", async () => {
+  it("declines an implausibly long provider wait rather than holding the request open", async () => {
     const longWait = new AiError({
       code: "rate_limited",
       provider: "groq",
@@ -118,9 +118,8 @@ describe("withRetry", () => {
     const fn = vi.fn().mockRejectedValueOnce(longWait).mockResolvedValueOnce("recovered");
 
     const startedAt = Date.now();
-    await expect(withRetry(fn, 2)).resolves.toBe("recovered");
-
-    // Falls back to the normal short backoff instead of sleeping for an hour.
+    await expect(withRetry(fn, 2)).rejects.toBe(longWait);
+    expect(fn).toHaveBeenCalledTimes(1);
     expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 });

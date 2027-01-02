@@ -181,7 +181,7 @@ describe("real runtime call graph: Business Badhao -> Hermes -> Nemotron -> Tavi
             // Responds as the real Nous Hermes model would — echoing back a
             // model string genuinely different from Nemotron's, matching
             // what the real request itself asks for (asserted below).
-            return openRouterResponse({ accepted: [extractedCandidates[0], extractedCandidates[2]] }, "nousresearch/hermes-4-70b");
+            return openRouterResponse({ accepted: [extractedCandidates[0], extractedCandidates[2]] }, "google/gemma-4-31b-it:free");
           }
           if (userPrompt.includes("REAL SEARCH RESULTS")) {
             return openRouterResponse({ prospects: extractedCandidates });
@@ -227,7 +227,7 @@ describe("real runtime call graph: Business Badhao -> Hermes -> Nemotron -> Tavi
     // OpenRouter for the third call names a genuinely different model than
     // the first two calls did. Not a different agentType, not a different
     // function name: the literal `model` field of a real network request.
-    expect(openRouterCalls[2].body.model).toBe("nousresearch/hermes-3-llama-3.1-70b");
+    expect(openRouterCalls[2].body.model).toBe("google/gemma-4-31b-it:free");
     expect(openRouterCalls[2].body.model).not.toBe(DEFAULT_OPENROUTER_MODEL);
     expect(openRouterCalls[2].body.model).not.toBe(openRouterCalls[0].body.model);
     expect(openRouterCalls[2].body.model).not.toBe(openRouterCalls[1].body.model);
@@ -282,7 +282,7 @@ describe("real runtime call graph: Business Badhao -> Hermes -> Nemotron -> Tavi
         if (url === OPENROUTER_URL) {
           openRouterCalls.push({ url, body });
           const userPrompt = String(body.messages?.[1]?.content ?? "");
-          if (userPrompt.includes("CANDIDATE PROSPECTS TO REVIEW")) return openRouterResponse({ accepted: [candidate] }, "nousresearch/hermes-4-70b");
+          if (userPrompt.includes("CANDIDATE PROSPECTS TO REVIEW")) return openRouterResponse({ accepted: [candidate] }, "google/gemma-4-31b-it:free");
           if (userPrompt.includes("REAL SEARCH RESULTS")) return openRouterResponse({ prospects: [candidate] });
           return openRouterResponse({ queries: ["retail store owners in Jaipur"] });
         }
@@ -306,7 +306,7 @@ describe("real runtime call graph: Business Badhao -> Hermes -> Nemotron -> Tavi
     // and it still requests a genuinely different model even when the
     // evidence came from Exa rather than Tavily.
     expect(openRouterCalls).toHaveLength(3);
-    expect(openRouterCalls[2].body.model).toBe("nousresearch/hermes-3-llama-3.1-70b");
+    expect(openRouterCalls[2].body.model).toBe("google/gemma-4-31b-it:free");
     expect(openRouterCalls[2].body.model).not.toBe(openRouterCalls[1].body.model);
     const finalValidationPrompt = String((openRouterCalls[2].body.messages as { content: string }[])[1].content);
     expect(finalValidationPrompt).toContain(exaHit.url);

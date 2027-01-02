@@ -4,6 +4,7 @@ import { formatBusinessContext } from "@/lib/ai/business-context-prompt";
 import { HermesLeadDiscoveryAgent, type DiscoverySearchTool } from "@/lib/ai/agents/hermes-lead-discovery-agent";
 import { runHermesCompletion, type HermesResult } from "@/lib/ai/hermes/hermes-service";
 import { DEFAULT_OPENROUTER_MODEL } from "@/lib/ai/providers/openrouter";
+import { independentModels, sameModel } from "@/lib/ai/router/model-router";
 import { parseAiJson } from "@/lib/ai/schema";
 import type { BusinessContext } from "@/lib/business-context";
 import type { Database } from "@/types/database.types";
@@ -144,6 +145,7 @@ const NEMOTRON_MODEL = DEFAULT_OPENROUTER_MODEL;
 // use the same model as the Analyst, would fail those tests.
 
 export type DiscoveredProspect = {
+  independentReview?: { status: "verified" | "unreviewed"; extractionModel?: string; reviewerModel?: string };
   companyName: string;
   website: string | null;
   location: string | null;
@@ -172,6 +174,7 @@ export type DiscoveredProspect = {
 };
 
 export type DiscoveryCriteria = {
+  deadlineMs?: number;
   organizationId: string;
   campaignName: string;
   campaignObjective: string | null;
@@ -198,6 +201,9 @@ export type DiscoveryCriteria = {
  * re-instrumenting the code. Counts only — never keys or page content.
  */
 export type ProviderTelemetry = {
+  extractionModel?: string;
+  reviewerModel?: string;
+  reviewedCount?: number;
   tavily: { requests: number; succeeded: number; failed: number; results: number };
   exa: { requests: number; succeeded: number; failed: number; results: number };
   /** Queries whose results came from Exa because Tavily failed for that query. */
@@ -480,6 +486,7 @@ export async function generateDiscoveryQueries(
     // hermes-service.ts). Recorded honestly either way via
     // requestedProvider/requestedModel on agent_runs.output.
     modelByProvider: { openrouter: NEMOTRON_MODEL },
+    deadlineMs: criteria.deadlineMs,
     // NEMOTRON_MODEL's own published spec (openrouter.ai/api/v1/models)
     // lists supported_efforts: ["medium", "high"] — "low" (OpenRouterProvider's
     // own default) isn't one of them, so it was being silently ignored and
@@ -500,6 +507,7 @@ export async function generateDiscoveryQueries(
     maxTokens: 1200,
     temperature: 0.4,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, DiscoveryQueriesSchema).ok,
     client: trackingClient,
   });
 
@@ -695,7 +703,7 @@ const ExtractedProspectSchema = z.object({
   sourceUrl: z.string(),
   searchQuery: z.string(),
 });
-const ExtractionResponseSchema = z.object({ prospects: z.array(ExtractedProspectSchema) });
+export const ExtractionResponseSchema = z.object({ prospects: z.array(ExtractedProspectSchema) });
 
 const EXTRACTION_SYSTEM_PROMPT = `You extract real, distinct prospect companies from real web search results — you never invent a company that isn't actually described in the results given to you. You are given a numbered list of real search results (query, title, URL, content excerpt) and the Ideal Customer Profile they were searched for.
 
@@ -910,6 +918,7 @@ export async function extractProspectsFromResults(
     // "medium" reasoning-effort correction, as query generation above —
     // see that call site's comments for why.
     modelByProvider: { openrouter: NEMOTRON_MODEL },
+    deadlineMs: criteria.deadlineMs,
     reasoningEffort: "medium",
     // Balances the two opposite failures seen in production: too low and a
     // reasoning model runs out mid-JSON (Groq HTTP 400 json_validate_failed);
@@ -919,6 +928,7 @@ export async function extractProspectsFromResults(
     maxTokens: EXTRACTION_MAX_TOKENS,
     temperature: 0.2,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, ExtractionResponseSchema).ok,
     client: trackingClient,
   });
 
@@ -927,127 +937,39 @@ export async function extractProspectsFromResults(
   const parsed = parseAiJson(result.text, ExtractionResponseSchema);
   if (!parsed.ok) return { ok: false, message: "Could not extract prospects from search results — please try again." };
 
-  if (telemetry) telemetry.extracted = parsed.data.prospects.length;
+  if (telemetry) {
+    telemetry.extracted = parsed.data.prospects.length;
+    telemetry.extractionModel = result.model;
+  }
 
   return { ok: true, candidates: parsed.data.prospects, realHitByCanonicalUrl };
 }
 
 // ---------------------------------------------------------------------------
-// Step 4 (AI, GENUINELY INDEPENDENT of the Nemotron calls above): the
-// Independent Hermes Reviewer. This is not "Hermes" as a label on another
-// Nemotron call — it is a real, different model. The two calls above this
-// one (generateDiscoveryQueries, extractProspectsFromResults) each request
-// NEMOTRON_MODEL explicitly, but only ON OPENROUTER — via modelByProvider
-// (hermes-service.ts), which lets a genuine cross-provider fallback still
-// request that OTHER provider's own default model rather than being asked
-// for Nemotron's id. This call is different in kind, not just degree: it
-// passes an explicit model override (INDEPENDENT_REVIEWER_MODEL, below) —
-// via `model`, not `modelByProvider` — all the way down to the real HTTP
-// request body, so it runs on a NousResearch model — a different company's
-// model, different weights, different training — reachable through the
-// same already-configured OpenRouter credentials (no new service, no
-// invented API, no new credential: OPENROUTER_API_KEY is what authorizes
-// this call too).
-//
-// modelProviders: ["openrouter"] (passed at both call sites below) is
-// deliberate, not incidental: a production incident (see
-// INDEPENDENT_REVIEWER_MODEL's own comment) showed that without it, Hermes
-// service's normal LEAD_DISCOVERY routing chain would retry this same
-// OpenRouter-only model id against Groq next — which has no such model at
-// all — turning one real outage into a guaranteed second failure instead
-// of an actual fallback. Restricting to OpenRouter, and falling back to a
-// second, different OpenRouter-hosted Hermes model instead (see
-// runFinalHermesValidation), is what makes this a real, deterministic
-// fallback chain rather than a doomed retry. This is why the Reviewer uses
-// `model`+`modelProviders` (an all-or-nothing restriction: only these
-// provider(s), only this model, no cross-provider substitution at all)
-// rather than `modelByProvider` (the Nemotron calls' mechanism: an explicit
-// model on named provider(s), with any other provider in the chain still
-// free to fall back to its own default) — the two stages have genuinely
-// different fallback needs, not an inconsistency between them.
-//
-// Its output is still not trusted blindly: finalizeDiscoveryResult runs
-// unchanged immediately afterward, re-checking every candidate this stage
-// accepts against realHitByCanonicalUrl exactly as it would Nemotron's raw
-// output. This stage can only narrow the candidate list, never widen it —
-// it has no access to anything beyond the candidates and evidence it was
-// given, so it cannot introduce a business, URL, or fact the search never
-// produced. And because it is a genuinely different model, a mistake
-// specific to Nemotron's own reasoning is not guaranteed to be repeated
-// here — the two calls do not share failure modes the way two calls to the
-// same model reviewing its own output would.
-// ---------------------------------------------------------------------------
-
-/**
- * NousResearch's Hermes 3 (Llama-3.1 70B) on OpenRouter — a real, distinct,
- * currently-listed model (openrouter.ai/models), unrelated to Nvidia's
- * Nemotron and to whatever Groq model LEAD_DISCOVERY's own fallback may be
- * serving elsewhere in this same run.
- *
- * Was "nousresearch/hermes-4-70b" until a live production incident: that
- * model id is still listed in OpenRouter's catalog, but its one serving
- * endpoint (Nebius) was confirmed, via OpenRouter's own public
- * /api/v1/models/{id}/endpoints response, to have 0% uptime over the
- * preceding 24h — not a renamed/deprecated model id, a dead backend behind
- * a still-valid id. That silently starved every discovery run of a working
- * Reviewer for several days (agent_runs/model_usage show zero successful
- * lead_discovery_hermes_review calls and zero new leads across that
- * window). Replaced with this model after confirming, the same way, that
- * its endpoint (DeepInfra) was reporting 100% uptime over both the
- * preceding 24h and the preceding 30 minutes.
- *
- * Deliberately hardcoded rather than left to OPENROUTER_MODEL/the routing
- * table: this stage's entire purpose is model independence from whatever
- * the rest of LEAD_DISCOVERY is configured to use, so it must not silently
- * become the same model as the calls it's reviewing just because an env
- * var changed.
- */
-const INDEPENDENT_REVIEWER_MODEL = "nousresearch/hermes-3-llama-3.1-70b";
-
-/**
- * Deterministic, explicit second attempt if the primary Reviewer model's
- * own endpoint is ever down the same way — a second real, distinct,
- * OpenRouter-hosted Hermes model (confirmed 100% uptime alongside the
- * primary above), never the Analyst's own model or a different provider.
- * Tried at most once; if this also fails, runFinalHermesValidation fails
- * honestly (see its own doc comment) rather than fabricating a review.
- */
-const INDEPENDENT_REVIEWER_FALLBACK_MODEL = "nousresearch/hermes-4-405b";
-
-/**
- * The Reviewer's models are much larger than most Hermes-routed calls (up to
- * 405B) and this call's own maxTokens budget is 4000 — comfortably past the
- * platform-wide 20s default (config.timeoutMs) under real generation load.
- *
- * Raised once already, from the 20s platform default to 40s, after a
- * 2026-09-07 incident where both attempts aborted right around 20s while
- * still generating — because the abort landed mid body-read rather than on
- * the initial request, that surfaced as a misleading "malformed_response
- * ... raw body (empty)" instead of the real "timeout" (see the body-read fix
- * in src/lib/ai/providers/openai-compatible.ts).
- *
- * Raised again here, to 60s, after real production telemetry (2026-09-07
- * 19:38 and 2026-09-08 19:06 UTC) showed the Reviewer still timing out at
- * exactly 40,000ms under real load on these same large models. Raising the
- * number alone is not the actual fix for a model that is occasionally just
- * slow — at any finite value, a genuine outage would still eventually time
- * out — so this is a modest, evidence-based increase, not the safety net:
- * see runFinalHermesValidation's own doc comment for that (a Reviewer
- * timeout/failure no longer discards this batch's already-grounded
- * candidates; it only means they proceed to the Deterministic Validator
- * without the Reviewer's additional opinion on top). 60s stays a small
- * fraction of both the manual Start Discovery action's own budget (270s,
- * see TOTAL_REQUEST_BUDGET_MS in campaigns/actions.ts) and the scheduled
- * pipeline's (240s, scheduled-pipeline.ts) — two failed attempts in a row
- * (see callIndependentReviewer) costs at most 120s, still well inside
- * either. This override doesn't change the platform default for any other
- * Hermes-routed call.
- */
+// Step 4 checks independence against the actual extraction model.
+// The historical Nous routes no longer have endpoints. Pin two distinct,
+// free OpenRouter models rather than routing review to the extraction fallback.
+export const REVIEW_MODELS = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"] as const;
 const INDEPENDENT_REVIEWER_TIMEOUT_MS = 60_000;
+export const FinalValidationSchema = z.object({ accepted: z.array(ExtractedProspectSchema) });
 
-const FinalValidationSchema = z.object({ accepted: z.array(ExtractedProspectSchema) });
+export function validateReview(text: string, candidates: DiscoveredProspect[]) {
+  const parsed = parseAiJson(text, FinalValidationSchema);
+  if (!parsed.ok) return false;
+  const remaining = [...candidates];
+  for (const accepted of parsed.data.accepted) {
+    const index = remaining.findIndex((candidate) =>
+      (Object.keys(accepted) as (keyof typeof accepted)[]).every((key) =>
+        key === "evidenceSnippet"
+          ? Boolean(accepted.evidenceSnippet.trim()) && candidate.evidenceSnippet.includes(accepted.evidenceSnippet)
+          : JSON.stringify(candidate[key]) === JSON.stringify(accepted[key])));
+    if (index === -1) return false;
+    remaining.splice(index, 1);
+  }
+  return true;
+}
 
-const FINAL_VALIDATION_SYSTEM_PROMPT = `You are an independent reviewer auditing candidate prospect businesses before they are saved. A separate AI system already extracted these candidates from real web search results — you did not produce them and you are not that system. Your job is to independently verify each candidate against the same real evidence, as a genuine second opinion, not a formality.
+export const FINAL_VALIDATION_SYSTEM_PROMPT = `You are an independent reviewer auditing candidate prospect businesses before they are saved. A separate AI system already extracted these candidates from real web search results — you did not produce them and you are not that system. Your job is to independently verify each candidate against the same real evidence, as a genuine second opinion, not a formality.
 
 Do not trust a candidate simply because the previous system produced it. It may have hallucinated a fact, mis-cited a URL, or accepted a business that does not actually belong. Independently verify every candidate against the supplied evidence as if you had never seen its conclusions before.
 
@@ -1073,59 +995,33 @@ If none of the candidates hold up under your own independent review, return { "a
 /** Same excerpt/result-count budget as the extraction call above — this call sends the same evidence again. */
 const FINAL_VALIDATION_MAX_TOKENS = EXTRACTION_MAX_TOKENS;
 
-/**
- * Calls the Independent Reviewer, trying INDEPENDENT_REVIEWER_MODEL first
- * and INDEPENDENT_REVIEWER_FALLBACK_MODEL exactly once if that fails — a
- * fixed, two-entry chain, never an open-ended retry, and never a provider
- * or model this stage doesn't explicitly name. modelProviders: ["openrouter"]
- * on both attempts is what makes this a real fallback rather than the
- * production incident this replaced: neither model id exists on any other
- * configured provider, so letting the normal routing chain retry them
- * elsewhere would only spend a call on a guaranteed second failure.
- *
- * Both attempts are real, separately tracked runHermesCompletion calls —
- * each gets its own honestly-recorded agent_runs/model_usage row (actual
- * provider, actual model, actual outcome) via the exact same tracking every
- * other Hermes call already goes through; nothing here is fabricated or
- * merged after the fact. If both fail, the caller (runFinalHermesValidation)
- * fails the same way a single failed attempt always did.
- */
 async function callIndependentReviewer(
-  organizationId: string | null,
-  systemPrompt: string,
+  criteria: DiscoveryCriteria,
+  candidates: DiscoveredProspect[],
   userPrompt: string,
+  extractedBy: string,
   trackingClient?: TrackingClient
 ): Promise<HermesResult> {
-  const primary = await runHermesCompletion({
-    organizationId,
-    agentType: "lead_discovery_hermes_review",
-    taskType: "LEAD_DISCOVERY",
-    model: INDEPENDENT_REVIEWER_MODEL,
-    modelProviders: ["openrouter"],
-    systemPrompt,
-    userPrompt,
-    maxTokens: FINAL_VALIDATION_MAX_TOKENS,
-    temperature: 0.1,
-    responseFormat: "json",
-    timeoutMs: INDEPENDENT_REVIEWER_TIMEOUT_MS,
-    client: trackingClient,
-  });
-  if (primary.ok) return primary;
-
-  return runHermesCompletion({
-    organizationId,
-    agentType: "lead_discovery_hermes_review",
-    taskType: "LEAD_DISCOVERY",
-    model: INDEPENDENT_REVIEWER_FALLBACK_MODEL,
-    modelProviders: ["openrouter"],
-    systemPrompt,
-    userPrompt,
-    maxTokens: FINAL_VALIDATION_MAX_TOKENS,
-    temperature: 0.1,
-    responseFormat: "json",
-    timeoutMs: INDEPENDENT_REVIEWER_TIMEOUT_MS,
-    client: trackingClient,
-  });
+  const deadlineMs = Math.min(criteria.deadlineMs ?? Infinity, Date.now() + INDEPENDENT_REVIEWER_TIMEOUT_MS);
+  let result: HermesResult = { ok: false, code: "not_independent", message: "Extraction model could not be verified." };
+  for (const [index, model] of REVIEW_MODELS.entries()) {
+    if (!independentModels(extractedBy, model)) continue;
+    if (Date.now() + 250 >= deadlineMs) break;
+    result = await runHermesCompletion({
+      organizationId: criteria.organizationId, agentType: "lead_discovery_hermes_review", taskType: "LEAD_DISCOVERY",
+      model, modelProviders: ["openrouter"], extractedBy, reviewerFallback: index > 0,
+      systemPrompt: FINAL_VALIDATION_SYSTEM_PROMPT, userPrompt,
+      maxTokens: FINAL_VALIDATION_MAX_TOKENS, temperature: 0.1, responseFormat: "json",
+      validateOutput: (text) => validateReview(text, candidates),
+      timeoutMs: INDEPENDENT_REVIEWER_TIMEOUT_MS, deadlineMs, client: trackingClient,
+    });
+    if (result.ok) {
+      if (independentModels(extractedBy, result.model) && sameModel(model, result.model)) return result;
+      result = { ok: false, code: "not_independent", message: "Reviewer identity could not be verified." };
+    }
+    if (["invalid_api_key", "insufficient_credits", "rate_limited", "invalid_request", "not_configured", "token_limit"].includes(result.code)) break;
+  }
+  return result;
 }
 
 /** Always ok:true — see runFinalHermesValidation's own doc comment for why a Reviewer failure is a degradation, never a hard failure. */
@@ -1200,7 +1096,8 @@ export async function runFinalHermesValidation(
     JSON.stringify(candidates),
   ].join("\n");
 
-  const result = await callIndependentReviewer(criteria.organizationId, FINAL_VALIDATION_SYSTEM_PROMPT, userPrompt, trackingClient);
+  if (telemetry) telemetry.reviewedCount = 0;
+  const result = await callIndependentReviewer(criteria, candidates, userPrompt, telemetry?.extractionModel ?? "", trackingClient);
 
   if (!result.ok) {
     // Degrade, don't discard — see this function's own doc comment. These
@@ -1216,7 +1113,7 @@ export async function runFinalHermesValidation(
   }
 
   const parsed = parseAiJson(result.text, FinalValidationSchema);
-  if (!parsed.ok) {
+  if (!parsed.ok || !validateReview(result.text, candidates)) {
     // The Reviewer answered, but not usably — the same underlying problem
     // as an outright call failure (no real, trustworthy independent opinion
     // to act on), so the same degrade-gracefully treatment applies.
@@ -1231,6 +1128,8 @@ export async function runFinalHermesValidation(
 
   if (telemetry) {
     telemetry.reviewerStatus = "ok";
+    telemetry.reviewerModel = result.model;
+    telemetry.reviewedCount = candidates.length;
     telemetry.finalValidationAccepted = parsed.data.accepted.length;
   }
 
@@ -1331,6 +1230,8 @@ export function finalizeDiscoveryResult(
 
     grounded.push({
       ...prospect,
+      independentReview: { status: telemetry.reviewerStatus === "ok" ? "verified" : "unreviewed",
+        extractionModel: telemetry.extractionModel, reviewerModel: telemetry.reviewerModel },
       companyName,
       sourceUrl: realHit.url,
       evidenceSnippet: quoteIsReal || !realHit.content ? quote : truncate(realHit.content, 300),

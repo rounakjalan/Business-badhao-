@@ -1,9 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAiConfig } from "@/lib/ai/config";
 import { AiError, type AiErrorCode } from "@/lib/ai/errors";
-import type { AiProvider } from "@/lib/ai/providers/provider";
+import { syncProviderWindow } from "@/lib/ai/provider-windows";
+import { executionDeadline, inProviderSlot } from "@/lib/ai/budget";
+import { independentModels, sameModel } from "@/lib/ai/router/model-router";
 import { createProvider } from "@/lib/ai/providers/registry";
-import { getProviderCooldownMs, recordProviderRateLimit } from "@/lib/ai/rate-limit-guard";
+import { recordProviderRateLimit, routeError } from "@/lib/ai/rate-limit-guard";
 import { withRetry } from "@/lib/ai/retry";
 import { resolveRouting } from "@/lib/ai/router/model-router";
 import type { AiTaskType } from "@/lib/ai/router/task-types";
@@ -11,14 +13,11 @@ import { executeTool, HERMES_TOOL_DEFINITIONS } from "@/lib/ai/tools/registry";
 import { completeAgentRun, createAgentRun } from "@/lib/ai/tracking/agent-runs";
 import { recordModelUsage } from "@/lib/ai/tracking/model-usage";
 import type { AiCompletionRequest, AiCompletionResponse, AiMessage, AiProviderName } from "@/lib/ai/types";
-import type { Database } from "@/types/database.types";
+import type { Database, Json } from "@/types/database.types";
 
 /** Hard cap on tool-augmented follow-up calls per Hermes invocation (bounds both latency and provider cost). */
 const MAX_TOOL_ROUNDS = 2;
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /**
  * When request.enableTools is set, lets the model call read-only,
@@ -29,18 +28,15 @@ function sleep(ms: number): Promise<void> {
  * a normal (non-tool) completion.
  */
 async function runWithTools(
-  provider: AiProvider,
+  send: (input: AiCompletionRequest) => Promise<AiCompletionResponse>,
   baseRequest: AiCompletionRequest,
   organizationId: string,
-  maxRetries: number
+  provider: AiProviderName
 ): Promise<AiCompletionResponse> {
   let messages = baseRequest.messages;
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-    const response = await withRetry(
-      () => provider.complete({ ...baseRequest, messages, tools: HERMES_TOOL_DEFINITIONS }),
-      maxRetries
-    );
+    const response = await send({ ...baseRequest, messages, tools: HERMES_TOOL_DEFINITIONS });
 
     if (response.toolCalls.length === 0 || round === MAX_TOOL_ROUNDS) {
       return response;
@@ -60,7 +56,7 @@ async function runWithTools(
   }
 
   // Unreachable — the loop always returns by round === MAX_TOOL_ROUNDS — but keeps TypeScript satisfied.
-  throw new AiError({ code: "malformed_response", provider: provider.name, message: "tool round loop exited without a response" });
+  throw new AiError({ code: "malformed_response", provider, message: "tool round loop exited without a response" });
 }
 
 export type HermesRequest = {
@@ -153,6 +149,12 @@ export type HermesRequest = {
    * schema and a tool-call round would produce a different shape.
    */
   enableTools?: boolean;
+  deadlineMs?: number;
+  onSubmit?: () => void;
+  onUsage?: (usage: AiCompletionResponse["usage"]) => void;
+  validateOutput?: (text: string) => boolean;
+  extractedBy?: string;
+  reviewerFallback?: boolean;
 };
 
 export type HermesSuccess = {
@@ -172,6 +174,11 @@ export type HermesFailure = {
 export type HermesResult = HermesSuccess | HermesFailure;
 
 const USER_SAFE_MESSAGES: Record<AiErrorCode, string> = {
+  insufficient_credits: "The provider has insufficient credits.",
+  access_denied: "This account cannot access the requested model.",
+  invalid_request: "The provider does not support this request.",
+  token_limit: "The request exceeds the provider token limit.",
+  not_independent: "Independent review could not be verified.",
   not_configured: "The AI assistant isn't connected yet.",
   invalid_api_key: "The AI provider rejected the configured credentials.",
   rate_limited: "The AI provider is rate-limiting requests right now — try again shortly.",
@@ -211,131 +218,118 @@ export async function runHermesCompletion(request: HermesRequest): Promise<Herme
     { role: "user", content: request.userPrompt },
   ];
 
-  const agentRun = await createAgentRun(
-    request.organizationId,
-    request.agentType,
-    {
-      taskType: request.taskType,
-      preferredProvider,
-      providerOrder,
-      fallbackProvider: config.fallbackProvider,
-    },
-    request.client
-  );
+  const startedAt = Date.now();
+  const deadline = Math.min(request.deadlineMs ?? Infinity, executionDeadline.getStore() ?? Infinity,
+    startedAt + Math.min(90_000, request.timeoutMs ?? config.timeoutMs));
+  const agentRun = await createAgentRun(request.organizationId, request.agentType, {
+    taskType: request.taskType, preferredProvider, providerOrder, fallbackProvider: config.fallbackProvider,
+  }, request.client);
+  const attempts: Json[] = [];
+  let retries = 0;
+  let lastError: AiError | undefined;
+  let requested = requestedModel;
+  const reviewer = request.agentType === "lead_discovery_hermes_review";
+  const common = () => ({
+    taskType: request.taskType, requestedProvider: preferredProvider, requestedModel: requested,
+    durationMs: Date.now() - startedAt, retries, attempts, stage: "gateway",
+  });
 
-  let lastError: AiError | null = null;
-
-  for (const providerName of providerOrder) {
+  for (const [index, providerName] of providerOrder.entries()) {
     const provider = createProvider(providerName);
-
+    const override = request.modelByProvider?.[providerName] ?? request.model;
+    const target = override ?? provider.model ?? null;
+    if (index === 0) requested = target;
+    const fallback = index > 0 || Boolean(request.reviewerFallback);
     if (!provider.isConfigured()) {
-      lastError = new AiError({ code: "not_configured", provider: providerName, message: `${providerName} is not configured` });
+      attempts.push({ provider: providerName, requestedModel: target, code: "not_configured" });
+      lastError ??= new AiError({ code: "not_configured", provider: providerName, message: "Provider unavailable" });
       continue;
     }
-
-    // A sibling call (a different lead's research, a different discovery
-    // stage) may have just rate-limited this exact provider — see
-    // rate-limit-guard.ts. Waiting that out here, before even trying, beats
-    // firing straight into a window that's very likely still closed and
-    // adding yet another 429 to it.
-    const cooldownMs = getProviderCooldownMs(providerName);
-    if (cooldownMs > 0) {
-      await sleep(cooldownMs);
+    const key = providerName + "/" + target;
+    const held = routeError(key);
+    if (held) {
+      attempts.push({ provider: providerName, requestedModel: target, code: held, submitted: false });
+      lastError = new AiError({ provider: providerName, code: held, message: USER_SAFE_MESSAGES[held] });
+      continue;
     }
-
+    // Leave part of the shared deadline for a different route after a slow primary.
+    const reserve = index + 1 < providerOrder.length || (reviewer && !fallback) ? Math.max(0, Math.floor((deadline - Date.now()) / 3)) : 0;
+    const routeDeadline = deadline - reserve;
+    await syncProviderWindow(providerName, routeDeadline);
+    let lastResponse: AiCompletionResponse | undefined;
     try {
-      // A provider named in modelByProvider gets that explicit model; any
-      // other provider in the chain (a genuine fallback) keeps no override
-      // at all, so it requests its own configured default rather than the
-      // first provider's model id, which it may not have.
-      const modelForThisProvider = request.modelByProvider?.[providerName] ?? request.model;
-      const completionRequest: AiCompletionRequest = {
-        messages,
-        model: modelForThisProvider,
-        maxTokens: request.maxTokens ?? 200,
-        temperature: request.temperature ?? 0.6,
-        timeoutMs: request.timeoutMs ?? config.timeoutMs,
-        reasoningEffort: request.reasoningEffort,
-        responseFormat: request.responseFormat,
+      const completion: AiCompletionRequest = {
+        messages, model: override, maxTokens: request.maxTokens ?? 200, temperature: request.temperature ?? 0.6,
+        reasoningEffort: request.reasoningEffort, responseFormat: request.responseFormat,
       };
-
-      const response =
-        request.enableTools && request.organizationId
-          ? await runWithTools(provider, completionRequest, request.organizationId, config.maxRetries)
-          : await withRetry(() => provider.complete(completionRequest), config.maxRetries);
-
-      await recordModelUsage({
-        organizationId: request.organizationId,
-        agentRunId: agentRun?.id ?? null,
-        provider: response.provider,
-        model: response.model,
-        inputTokens: response.usage.inputTokens,
-        outputTokens: response.usage.outputTokens,
-        client: request.client,
-      });
-
-      if (!response.text) {
-        await completeAgentRun(
-          agentRun,
-          "failed",
-          {
-            code: "malformed_response",
-            requestedProvider: preferredProvider,
-            requestedModel,
-          },
-          request.client
-        );
-        return { ok: false, code: "malformed_response", message: USER_SAFE_MESSAGES.malformed_response };
+      const send = async (input: AiCompletionRequest) => {
+        let call = 0;
+        return withRetry(async () => {
+          if (call++) retries++;
+          const before = Date.now();
+          let submitted = false;
+          try {
+            const response = await inProviderSlot(providerName, routeDeadline, async (remaining) => {
+              submitted = true;
+              request.onSubmit?.();
+              try {
+                return await provider.complete({ ...input, timeoutMs: remaining });
+              } catch (error) {
+                if (error instanceof AiError && error.code === "rate_limited") {
+                  recordProviderRateLimit(providerName, error.retryAfterMs);
+                  await syncProviderWindow(providerName, deadline, error.retryAfterMs ?? 1500);
+                }
+                throw error;
+              }
+            });
+            lastResponse = response;
+            request.onUsage?.(response.usage);
+            const actual = response.reportedModel === false ? "unknown" : response.model;
+            attempts.push({ provider: response.provider, requestedModel: target, model: actual, fallback,
+              durationMs: Date.now() - before, finishReason: response.finishReason,
+              inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, costUsd: response.usage.costUsd ?? null });
+            await recordModelUsage({ organizationId: request.organizationId, agentRunId: agentRun?.id ?? null,
+              provider: response.provider, model: actual, inputTokens: response.usage.inputTokens,
+              outputTokens: response.usage.outputTokens, costUsd: response.usage.costUsd ?? null, client: request.client });
+            return response;
+          } catch (error) {
+            attempts.push({ provider: providerName, requestedModel: target, fallback, submitted,
+              durationMs: Date.now() - before, code: error instanceof AiError ? error.code : "unknown" });
+            throw error;
+          }
+        }, reviewer ? 0 : config.maxRetries, routeDeadline);
+      };
+      const response = request.enableTools && request.organizationId
+        ? await runWithTools(send, completion, request.organizationId, providerName)
+        : await send(completion);
+      const actual = response.reportedModel === false ? "unknown" : response.model;
+      if (!response.text?.trim() || ["length", "error", "content_filter"].includes(response.finishReason ?? "") ||
+          (request.validateOutput && !request.validateOutput(response.text))) {
+        attempts.push({ provider: providerName, model: actual, validation: "failed", code: "malformed_response" });
+        throw new AiError({ provider: providerName, code: "malformed_response", message: "Invalid output" });
       }
-
-      await completeAgentRun(
-        agentRun,
-        "completed",
-        {
-          taskType: request.taskType,
-          requestedProvider: preferredProvider,
-          requestedModel,
-          provider: response.provider,
-          model: response.model,
-          finishReason: response.finishReason,
-          latencyMs: response.latencyMs,
-          usedFallback: response.provider !== preferredProvider,
-        },
-        request.client
-      );
-
-      return { ok: true, text: response.text, provider: response.provider, model: response.model };
+      if (reviewer && (!request.extractedBy || !independentModels(request.extractedBy, actual) ||
+          !sameModel(actual, override ?? ""))) {
+        throw new AiError({ provider: providerName, code: "not_independent", message: "Reviewer identity not verified" });
+      }
+      await completeAgentRun(agentRun, "completed", {
+        ...common(), provider: response.provider, model: actual, finishReason: response.finishReason,
+        latencyMs: response.latencyMs, usedFallback: fallback, validation: request.validateOutput ? "passed" : "not_requested",
+        ...(reviewer ? { review: "verified", extractionModel: request.extractedBy } : {}),
+      }, request.client);
+      return { ok: true, text: response.text, provider: response.provider, model: actual };
     } catch (error) {
-      lastError =
-        error instanceof AiError
-          ? error
-          : new AiError({ code: "unknown", provider: providerName, message: "Unexpected error calling the AI provider", cause: error });
-      // Move on to the next configured provider in providerOrder, if any.
-      // withRetry() already exhausted in-provider retries for transient
-      // errors, so we never retry the same provider again here.
-      if (lastError.code === "rate_limited") {
-        // Tells any sibling call already in flight (a different lead's own
-        // research/qualification, running concurrently in the same worker
-        // pool) to wait this provider's cooldown out too, instead of firing
-        // into the same window and adding to it.
-        recordProviderRateLimit(providerName, lastError.retryAfterMs);
-      }
+      lastError = error instanceof AiError ? error : new AiError({ code: "unknown", provider: providerName, message: "Provider error" });
+      routeError(key, lastError.code);
+      if (lastResponse && lastError.code === "not_independent") attempts.push({ provider: providerName, code: lastError.code });
+      if (Date.now() + 250 >= deadline) break;
     }
   }
-
   const code = lastError?.code ?? "unknown";
-  await completeAgentRun(
-    agentRun,
-    "failed",
-    {
-      taskType: request.taskType,
-      requestedProvider: preferredProvider,
-      requestedModel,
-      code,
-      message: lastError?.message ?? "no provider produced a result",
-    },
-    request.client
-  );
-
+  await completeAgentRun(agentRun, "failed", {
+    ...common(), code, message: USER_SAFE_MESSAGES[code],
+    validation: code === "malformed_response" ? "failed" : "not_completed",
+    ...(reviewer ? { review: "unverified", extractionModel: request.extractedBy, usedFallback: Boolean(request.reviewerFallback) } : {}),
+  }, request.client);
   return { ok: false, code, message: USER_SAFE_MESSAGES[code] };
 }

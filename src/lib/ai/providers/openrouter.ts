@@ -25,7 +25,7 @@ export class OpenRouterProvider implements AiProvider {
     return process.env.OPENROUTER_API_KEY;
   }
 
-  private get model(): string {
+  get model(): string {
     return process.env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL;
   }
 

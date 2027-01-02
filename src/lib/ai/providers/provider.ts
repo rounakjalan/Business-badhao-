@@ -8,6 +8,7 @@ import type { AiCompletionRequest, AiCompletionResponse, AiProviderName } from "
  */
 export interface AiProvider {
   readonly name: AiProviderName;
+  readonly model?: string;
 
   /** Whether this provider has the credentials it needs to be called. */
   isConfigured(): boolean;

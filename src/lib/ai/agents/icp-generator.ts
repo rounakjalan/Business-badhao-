@@ -72,6 +72,7 @@ export async function runIcpGenerator(input: IcpGeneratorInput): Promise<IcpGene
     maxTokens: 1600,
     temperature: 0.5,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, IcpSchema).ok,
   });
 
   if (!result.ok) {

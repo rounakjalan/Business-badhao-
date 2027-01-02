@@ -115,6 +115,7 @@ export async function detectIntent(input: IntentDetectionInput): Promise<IntentD
     maxTokens: 500,
     temperature: 0.3,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, IntentAnalysisSchema).ok,
   });
 
   if (!result.ok) {

@@ -172,6 +172,7 @@ export async function runLeadQualification(input: LeadQualificationInput): Promi
     maxTokens: 1600,
     temperature: 0.3,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, LeadQualificationSchema).ok,
     // Explicit Nemotron-on-openrouter-only routing — see NEMOTRON_MODEL's
     // own doc comment above. A genuine fallback to config.fallbackProvider
     // still requests THAT provider's own configured default, never this

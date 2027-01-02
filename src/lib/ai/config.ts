@@ -47,7 +47,7 @@ export function getAiConfig(): AiConfig {
   return {
     provider,
     fallbackProvider,
-    timeoutMs: parsePositiveInt(process.env.AI_TIMEOUT_MS, 20_000),
-    maxRetries: parseNonNegativeInt(process.env.AI_MAX_RETRIES, 1),
+    timeoutMs: Math.min(90_000, parsePositiveInt(process.env.AI_TIMEOUT_MS, 20_000)),
+    maxRetries: Math.min(3, parseNonNegativeInt(process.env.AI_MAX_RETRIES, 1)),
   };
 }

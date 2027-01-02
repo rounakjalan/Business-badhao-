@@ -1,3 +1,4 @@
+import { executionDeadline } from "@/lib/ai/budget";
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { qualifyLead, researchLead, sendAutomaticWhatsAppOutreach } from "@/lib/pipeline/lead-pipeline";
@@ -208,7 +209,7 @@ export function createLeadWorkerPool(params: {
       const leadId = queue.shift();
       if (leadId === undefined) break;
       active += 1;
-      void runOneLead(leadId).finally(() => {
+      void executionDeadline.run(startedAtMs + budgetMs - 5_000, () => runOneLead(leadId)).finally(() => {
         inFlight.delete(leadId);
         active -= 1;
         pump();

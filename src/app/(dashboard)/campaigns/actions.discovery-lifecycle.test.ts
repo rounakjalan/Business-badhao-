@@ -208,7 +208,7 @@ function stubPipeline(available: number) {
           const match = userPrompt.match(/"companyName"\s*:\s*"([^"]+)"/);
           const name = match ? match[1] : "Company";
           const n = Number(name.replace("Company ", "")) || 1;
-          return openRouterResponse({ accepted: [makeCandidate(n).candidate] }, "nousresearch/hermes-4-70b");
+          return openRouterResponse({ accepted: [makeCandidate(n).candidate] }, "google/gemma-4-31b-it:free");
         }
         if (userPrompt.includes("REAL SEARCH RESULTS")) {
           const match = userPrompt.match(/"url"\s*:\s*"https:\/\/directory\.example\/company-(\d+)"/);

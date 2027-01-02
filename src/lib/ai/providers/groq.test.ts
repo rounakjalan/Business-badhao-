@@ -77,7 +77,7 @@ describe("GroqProvider", () => {
     });
   });
 
-  it("still treats an ordinary 400 as a non-retryable unknown error", async () => {
+  it("still treats an ordinary 400 as a non-retryable request error", async () => {
     process.env.GROQ_API_KEY = "groq-key";
     process.env.GROQ_MODEL = "llama-3.3-70b-versatile";
     vi.mocked(fetch).mockResolvedValueOnce(
@@ -85,7 +85,7 @@ describe("GroqProvider", () => {
     );
 
     await expect(new GroqProvider().complete(baseRequest)).rejects.toMatchObject({
-      code: "unknown",
+      code: "invalid_request",
       provider: "groq",
       retryable: false,
     });

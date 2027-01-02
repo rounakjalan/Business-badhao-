@@ -160,6 +160,7 @@ export async function runProspectResearch(input: ProspectResearchInput): Promise
     maxTokens: 1600,
     temperature: 0.4,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, ProspectResearchSchema).ok,
     // Explicit Nemotron-on-openrouter-only routing — see NEMOTRON_MODEL's
     // own doc comment above. A genuine fallback to config.fallbackProvider
     // still requests THAT provider's own configured default, never this

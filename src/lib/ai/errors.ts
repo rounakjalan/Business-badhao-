@@ -3,6 +3,11 @@ import type { AiProviderName } from "@/lib/ai/types";
 export type AiErrorCode =
   | "not_configured"
   | "invalid_api_key"
+  | "insufficient_credits"
+  | "access_denied"
+  | "invalid_request"
+  | "token_limit"
+  | "not_independent"
   | "rate_limited"
   | "timeout"
   | "provider_unavailable"

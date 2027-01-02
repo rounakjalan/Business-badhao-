@@ -117,6 +117,10 @@ begin
   perform pg_temp.expect_guard(permission||'{"channel":"whatsapp","recipient":"+91 98765 43210"}','ok');
   perform pg_temp.expect_guard(auto_req,'approval_required');
   update public.campaigns set whatsapp_authorized=true where id=camp;
+  perform pg_temp.expect_guard(auto_req,'independent_review_required');
+  update public.prospects set raw_data='{"independentReview":{"status":"verified","extractionModel":"a","reviewerModel":"b"}}' where id=(select prospect_id from public.leads where id=lead);
+  perform pg_temp.expect_guard(auto_req,'independent_review_required');
+  if not public.attest_review(org,lead,camp,'Synthetic',null,'{"independentReview":{"status":"verified","extractionModel":"a","reviewerModel":"b"}}') then raise exception 'Review attestation failed'; end if;
   perform pg_temp.expect_guard(auto_req,'ok');
   perform pg_temp.expect_guard(auto_req||'{"mode":"claim","template":"obsolete","language":"en"}','template_changed');
   perform pg_temp.expect_guard(permission||'{"state":"suppressed"}','ok');

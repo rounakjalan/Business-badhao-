@@ -139,6 +139,7 @@ export async function runLossAnalysis(input: LossAnalysisInput): Promise<LossAna
     maxTokens: 1600,
     temperature: 0.4,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, LossAnalysisSchema).ok,
   });
 
   if (!result.ok) {

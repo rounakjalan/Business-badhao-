@@ -15,7 +15,7 @@ export class GroqProvider implements AiProvider {
     return process.env.GROQ_API_KEY;
   }
 
-  private get model(): string | undefined {
+  get model(): string | undefined {
     return process.env.GROQ_MODEL?.trim() || undefined;
   }
 

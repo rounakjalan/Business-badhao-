@@ -72,3 +72,16 @@ export function resolveRouting(taskType: AiTaskType, config: AiConfig): RoutingD
 
   return { providerOrder, preferredProvider };
 }
+
+// Compare actual model IDs across providers, including free and vendor aliases.
+function identity(id: string) {
+  return id.trim().toLowerCase().split(":")[0].split("/").pop()?.replace(/[-_.]/g, "") ?? "";
+}
+
+export function sameModel(a: string, b: string) {
+  return Boolean(identity(a)) && identity(a) === identity(b);
+}
+
+export function independentModels(a: string, b: string) {
+  return [a, b].every((id) => !["", "unknown", "auto", "free"].includes(identity(id))) && !sameModel(a, b);
+}

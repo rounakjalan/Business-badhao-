@@ -304,7 +304,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
             return openRouterResponse(VALID_QUALIFICATION);
           }
           if (userPrompt.includes("CANDIDATE PROSPECTS TO REVIEW")) {
-            return openRouterResponse({ accepted: [CANDIDATE_WITH_WEBSITE, CANDIDATE_NO_WEBSITE] }, "nousresearch/hermes-4-70b");
+            return openRouterResponse({ accepted: [CANDIDATE_WITH_WEBSITE, CANDIDATE_NO_WEBSITE] }, "google/gemma-4-31b-it:free");
           }
           if (userPrompt.includes("REAL SEARCH RESULTS")) {
             return openRouterResponse({ prospects: [CANDIDATE_WITH_WEBSITE, CANDIDATE_NO_WEBSITE] });
@@ -476,7 +476,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
       expect(run.output).toMatchObject({ requestedProvider: "openrouter", requestedModel: DEFAULT_OPENROUTER_MODEL });
     }
     for (const run of reviewerRuns) {
-      expect(run.output).toMatchObject({ requestedProvider: "openrouter", requestedModel: "nousresearch/hermes-3-llama-3.1-70b" });
+      expect(run.output).toMatchObject({ requestedProvider: "openrouter", requestedModel: "google/gemma-4-31b-it:free" });
     }
 
     // Search + the Deterministic Validator's own result live inside the
@@ -529,7 +529,7 @@ describe("runDiscoveryForCampaign — real automatic contact discovery wiring", 
           const body = JSON.parse(String(init?.body ?? "{}"));
           const userPrompt = String(body.messages?.[1]?.content ?? "");
           if (userPrompt.includes("CANDIDATE PROSPECTS TO REVIEW")) {
-            return openRouterResponse({ accepted: [CANDIDATE_WITH_WEBSITE, CANDIDATE_NO_WEBSITE] }, "nousresearch/hermes-4-70b");
+            return openRouterResponse({ accepted: [CANDIDATE_WITH_WEBSITE, CANDIDATE_NO_WEBSITE] }, "google/gemma-4-31b-it:free");
           }
           if (userPrompt.includes("REAL SEARCH RESULTS")) {
             return openRouterResponse({ prospects: [CANDIDATE_WITH_WEBSITE, CANDIDATE_NO_WEBSITE] });

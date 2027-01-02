@@ -16,7 +16,7 @@ export class HuggingFaceProvider implements AiProvider {
     return process.env.HUGGINGFACE_API_KEY;
   }
 
-  private get model(): string | undefined {
+  get model(): string | undefined {
     return process.env.HUGGINGFACE_MODEL?.trim() || undefined;
   }
 

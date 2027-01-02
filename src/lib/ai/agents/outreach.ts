@@ -85,6 +85,7 @@ export async function generateOutreach(input: OutreachGeneratorInput): Promise<O
     maxTokens: 1600,
     temperature: 0.7,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, OutreachDraftSchema).ok,
   });
 
   if (!result.ok) {

@@ -16,6 +16,12 @@ export type OrgRole = "owner" | "admin" | "member";
 export interface Database {
   public: {
     Tables: {
+      ai_provider_windows: {
+        Row: { route: string; until_at: string };
+        Insert: never;
+        Update: { until_at?: string };
+        Relationships: [];
+      };
       communication_permissions: {
         Row: { organization_id: string; channel: string; recipient: string; state: string; recorded_at: string };
         Insert: never;
@@ -271,6 +277,7 @@ export interface Database {
           email: string | null;
           phone: string | null;
           website: string | null;
+          review_verified: boolean;
           raw_data: Json;
           /** Generated column (see 20260830000000_prospects_dedupe_index.sql) — read-only, never set on insert/update. */
           dedupe_key: string | null;
@@ -288,6 +295,7 @@ export interface Database {
           email?: string | null;
           phone?: string | null;
           website?: string | null;
+          review_verified?: boolean;
           raw_data?: Json;
           created_at?: string;
           updated_at?: string;
@@ -303,6 +311,7 @@ export interface Database {
           email?: string | null;
           phone?: string | null;
           website?: string | null;
+          review_verified?: boolean;
           raw_data?: Json;
           created_at?: string;
           updated_at?: string;
@@ -1118,9 +1127,10 @@ export interface Database {
           agent_run_id: string | null;
           provider: string;
           model: string;
-          input_tokens: number;
-          output_tokens: number;
-          cost_usd: number;
+          input_tokens: number | null;
+          output_tokens: number | null;
+          cost_usd: number | null;
+          cost_source: "legacy" | "unknown" | "provider";
           created_at: string;
         };
         Insert: {
@@ -1129,9 +1139,10 @@ export interface Database {
           agent_run_id?: string | null;
           provider: string;
           model: string;
-          input_tokens?: number;
-          output_tokens?: number;
-          cost_usd?: number;
+          input_tokens?: number | null;
+          output_tokens?: number | null;
+          cost_usd?: number | null;
+          cost_source?: "legacy" | "unknown" | "provider";
           created_at?: string;
         };
         Update: {
@@ -1140,9 +1151,10 @@ export interface Database {
           agent_run_id?: string | null;
           provider?: string;
           model?: string;
-          input_tokens?: number;
-          output_tokens?: number;
-          cost_usd?: number;
+          input_tokens?: number | null;
+          output_tokens?: number | null;
+          cost_usd?: number | null;
+          cost_source?: "legacy" | "unknown" | "provider";
           created_at?: string;
         };
         Relationships: [];
@@ -1459,6 +1471,8 @@ export interface Database {
     };
     Views: Record<string, never>;
     Functions: {
+      claim_phase4_probe: { Args: Record<never, never>; Returns: boolean };
+      attest_review: { Args: { org: string; lead: string; campaign: string; company: string; site: string | null; evidence: Json }; Returns: boolean };
       communication_guard: { Args: { request: Json }; Returns: string };
       save_campaign_with_icp: {
         Args: { org: string; campaign_name: string; goal: string | null; description_text: string | null; audience: string | null; launch: boolean; icp: Json | null };

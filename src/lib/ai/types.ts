@@ -59,6 +59,7 @@ export type AiCompletionRequest = {
 };
 
 export type AiUsage = {
+  costUsd?: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -69,6 +70,7 @@ export type AiCompletionResponse = {
   text: string | null;
   provider: AiProviderName;
   model: string;
+  reportedModel?: boolean;
   finishReason: string | null;
   usage: AiUsage;
   toolCalls: AiToolCall[];

@@ -128,7 +128,7 @@ function passThroughFinalValidation(request: { userPrompt: string }) {
     ok: true as const,
     text: JSON.stringify({ accepted: JSON.parse(candidatesJson) }),
     provider: "openrouter" as const,
-    model: "nousresearch/hermes-3-llama-3.1-70b",
+    model: "google/gemma-4-31b-it:free",
   });
 }
 
@@ -665,7 +665,7 @@ describe("lead discovery", () => {
         // source-tagging) — finalizeDiscoveryResult's own documented
         // fallback applies: "tavily" when the grounded SearchHit carries no
         // source of its own.
-        prospects: [candidate({ sourceProvider: "tavily" })],
+        prospects: [candidate({ sourceProvider: "tavily", independentReview: { status: "unreviewed" } })],
         queriesRun: ["retail store owners in Jaipur"],
         queriesFailed: [],
         telemetry: expect.objectContaining({ verified: 1 }),
@@ -743,10 +743,10 @@ describe("lead discovery", () => {
         ok: true,
         text: JSON.stringify({ accepted: [candidate()] }),
         provider: "openrouter",
-        model: "nousresearch/hermes-3-llama-3.1-70b",
+        model: "google/gemma-4-31b-it:free",
       });
 
-      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), newTelemetry());
+      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
 
       expect(result).toEqual({ ok: true, candidates: [candidate()], reviewerStatus: "ok", reviewerError: null });
       // Exactly once: the primary Reviewer model answered, so the
@@ -760,7 +760,7 @@ describe("lead discovery", () => {
       // other two calls get by default — see the model-independence
       // describe block below for the direct A/B comparison against the
       // Nemotron model string.
-      expect(call.model).toBe("nousresearch/hermes-3-llama-3.1-70b");
+      expect(call.model).toBe("google/gemma-4-31b-it:free");
       expect(call.model).not.toBe("nvidia/nemotron-3-ultra-550b-a55b:free");
       expect(call.modelProviders).toEqual(["openrouter"]);
       expect(call.agentType).toBe("lead_discovery_hermes_review");
@@ -770,7 +770,7 @@ describe("lead discovery", () => {
     });
 
     it("skips the call entirely when there are no candidates to review — nothing to validate, no point spending a request", async () => {
-      const result = await runFinalHermesValidation(baseCriteria, [], groundingMap(), newTelemetry());
+      const result = await runFinalHermesValidation(baseCriteria, [], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
 
       expect(result).toEqual({ ok: true, candidates: [], reviewerStatus: "skipped", reviewerError: null });
       expect(runHermesCompletion).not.toHaveBeenCalled();
@@ -784,11 +784,11 @@ describe("lead discovery", () => {
         ok: true,
         text: JSON.stringify({ accepted: [kept] }),
         provider: "openrouter",
-        model: "nousresearch/hermes-3-llama-3.1-70b",
+        model: "google/gemma-4-31b-it:free",
       });
 
       const telemetry = newTelemetry();
-      const result = await runFinalHermesValidation(baseCriteria, [kept, dropped], groundingMap(), telemetry);
+      const result = await runFinalHermesValidation(baseCriteria, [kept, dropped], groundingMap(), Object.assign(telemetry, { extractionModel: "nvidia/test-extractor" }));
 
       expect(result).toEqual({ ok: true, candidates: [kept], reviewerStatus: "ok", reviewerError: null });
       expect(telemetry.finalValidationInput).toBe(2);
@@ -803,7 +803,7 @@ describe("lead discovery", () => {
         .mockResolvedValueOnce({ ok: false, code: "timeout", message: "The AI provider took too long to respond. Try again." });
 
       const telemetry = newTelemetry();
-      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), telemetry);
+      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(telemetry, { extractionModel: "nvidia/test-extractor" }));
 
       // Never discarded: this reproduces the real 2026-09-07/2026-09-08
       // production incidents where a Reviewer timeout threw away a whole
@@ -826,7 +826,7 @@ describe("lead discovery", () => {
         .mockResolvedValueOnce({ ok: false, code: "model_not_found", message: "The configured AI model is unavailable." });
 
       const telemetry = newTelemetry();
-      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), telemetry);
+      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(telemetry, { extractionModel: "nvidia/test-extractor" }));
 
       expect(result.ok).toBe(true);
       expect(result.candidates).toEqual([candidate()]);
@@ -837,10 +837,10 @@ describe("lead discovery", () => {
     });
 
     it("degrades gracefully (never a fabricated accept, never a discarded batch) on a malformed model response", async () => {
-      vi.mocked(runHermesCompletion).mockResolvedValueOnce({ ok: true, text: "not json", provider: "openrouter", model: "nousresearch/hermes-3-llama-3.1-70b" });
+      vi.mocked(runHermesCompletion).mockResolvedValueOnce({ ok: true, text: "not json", provider: "openrouter", model: "google/gemma-4-31b-it:free" });
 
       const telemetry = newTelemetry();
-      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), telemetry);
+      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(telemetry, { extractionModel: "nvidia/test-extractor" }));
 
       expect(result.ok).toBe(true);
       expect(result.candidates).toEqual([candidate()]);
@@ -857,7 +857,7 @@ describe("lead discovery", () => {
         .mockResolvedValueOnce({ ok: false, code: "timeout", message: "The AI provider took too long to respond. Try again." });
 
       const telemetry = newTelemetry();
-      const reviewResult = await runFinalHermesValidation(baseCriteria, [candidate(), ungrounded], groundingMap(), telemetry);
+      const reviewResult = await runFinalHermesValidation(baseCriteria, [candidate(), ungrounded], groundingMap(), Object.assign(telemetry, { extractionModel: "nvidia/test-extractor" }));
       expect(reviewResult.reviewerStatus).toBe("failed");
 
       const finalized = finalizeDiscoveryResult(baseCriteria, reviewResult.candidates, groundingMap(), [], [], telemetry);
@@ -899,17 +899,17 @@ describe("lead discovery", () => {
           ok: true,
           text: JSON.stringify({ accepted: [candidate()] }),
           provider: "openrouter",
-          model: "nousresearch/hermes-4-405b",
+          model: "google/gemma-4-26b-a4b-it:free",
         });
 
-      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), newTelemetry());
+      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
 
       expect(result).toEqual({ ok: true, candidates: [candidate()], reviewerStatus: "ok", reviewerError: null });
       expect(runHermesCompletion).toHaveBeenCalledTimes(2);
 
       const [firstCall, secondCall] = vi.mocked(runHermesCompletion).mock.calls.map((c) => c[0]);
-      expect(firstCall.model).toBe("nousresearch/hermes-3-llama-3.1-70b");
-      expect(secondCall.model).toBe("nousresearch/hermes-4-405b");
+      expect(firstCall.model).toBe("google/gemma-4-31b-it:free");
+      expect(secondCall.model).toBe("google/gemma-4-26b-a4b-it:free");
       // The fallback must never become the Analyst's own model, and must
       // never repeat the primary's model either — a real second, distinct
       // attempt, not a retry of the same doomed request.
@@ -920,9 +920,9 @@ describe("lead discovery", () => {
     it("both attempts are restricted to modelProviders: [openrouter] — this is what stops the exact production incident (a forced model retried against a provider whose catalog never had it) from recurring", async () => {
       vi.mocked(runHermesCompletion)
         .mockResolvedValueOnce({ ok: false, code: "model_not_found", message: "unavailable" })
-        .mockResolvedValueOnce({ ok: true, text: JSON.stringify({ accepted: [] }), provider: "openrouter", model: "nousresearch/hermes-4-405b" });
+        .mockResolvedValueOnce({ ok: true, text: JSON.stringify({ accepted: [] }), provider: "openrouter", model: "google/gemma-4-26b-a4b-it:free" });
 
-      await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), newTelemetry());
+      await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
 
       for (const call of vi.mocked(runHermesCompletion).mock.calls.map((c) => c[0])) {
         expect(call.modelProviders).toEqual(["openrouter"]);
@@ -932,9 +932,9 @@ describe("lead discovery", () => {
     it("both attempts request a longer timeout than the platform default — reproduces the fix for a real production incident where both Reviewer models aborted around the 20s platform default while still generating, which then surfaced as a misleading malformed_response instead of a timeout", async () => {
       vi.mocked(runHermesCompletion)
         .mockResolvedValueOnce({ ok: false, code: "timeout", message: "The AI provider took too long to respond. Try again." })
-        .mockResolvedValueOnce({ ok: true, text: JSON.stringify({ accepted: [] }), provider: "openrouter", model: "nousresearch/hermes-4-405b" });
+        .mockResolvedValueOnce({ ok: true, text: JSON.stringify({ accepted: [] }), provider: "openrouter", model: "google/gemma-4-26b-a4b-it:free" });
 
-      await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), newTelemetry());
+      await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
 
       for (const call of vi.mocked(runHermesCompletion).mock.calls.map((c) => c[0])) {
         expect(call.timeoutMs).toBeGreaterThan(20_000);
@@ -946,7 +946,7 @@ describe("lead discovery", () => {
         .mockResolvedValueOnce({ ok: false, code: "model_not_found", message: "primary down" })
         .mockResolvedValueOnce({ ok: false, code: "model_not_found", message: "fallback down too" });
 
-      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), newTelemetry());
+      const result = await runFinalHermesValidation(baseCriteria, [candidate()], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
 
       expect(result.ok).toBe(true);
       expect(result.candidates).toEqual([candidate()]);
@@ -965,10 +965,10 @@ describe("lead discovery", () => {
           ok: true,
           text: JSON.stringify({ accepted: [kept, rejectedByEvidence] }),
           provider: "openrouter",
-          model: "nousresearch/hermes-4-405b",
+          model: "google/gemma-4-26b-a4b-it:free",
         });
 
-      const reviewResult = await runFinalHermesValidation(baseCriteria, [kept, rejectedByEvidence], groundingMap(), newTelemetry());
+      const reviewResult = await runFinalHermesValidation(baseCriteria, [kept, rejectedByEvidence], groundingMap(), Object.assign(newTelemetry(), { extractionModel: "nvidia/test-extractor" }));
       expect(reviewResult.ok).toBe(true);
       if (!reviewResult.ok) return;
 
@@ -992,7 +992,7 @@ describe("lead discovery", () => {
       vi.mocked(runHermesCompletion)
         .mockResolvedValueOnce({ ok: true, text: JSON.stringify(QUERIES_RESPONSE), provider: "openrouter", model: "nvidia/nemotron-3-ultra-550b-a55b:free" })
         .mockResolvedValueOnce({ ok: true, text: JSON.stringify(EXTRACTION_RESPONSE), provider: "openrouter", model: "nvidia/nemotron-3-ultra-550b-a55b:free" })
-        .mockResolvedValueOnce({ ok: true, text: JSON.stringify({ accepted: EXTRACTION_RESPONSE.prospects }), provider: "openrouter", model: "nousresearch/hermes-3-llama-3.1-70b" });
+        .mockResolvedValueOnce({ ok: true, text: JSON.stringify({ accepted: EXTRACTION_RESPONSE.prospects }), provider: "openrouter", model: "google/gemma-4-31b-it:free" });
 
       vi.stubGlobal("fetch", mockFetchOk({ [QUERIES_RESPONSE.queries[0]]: SEARCH_HITS }));
 
@@ -1009,7 +1009,7 @@ describe("lead discovery", () => {
       // The Reviewer: an explicit, different model — not inferred from a
       // function name or an agentType string, but the literal field this
       // request will send to the provider layer as its actual model.
-      expect(calls[2].model).toBe("nousresearch/hermes-3-llama-3.1-70b");
+      expect(calls[2].model).toBe("google/gemma-4-31b-it:free");
       // And it can never accidentally become the Analyst's own model.
       expect(calls[2].model).not.toBe(calls[0].model);
       expect(calls[2].model).not.toBe("nvidia/nemotron-3-ultra-550b-a55b:free");

@@ -76,6 +76,7 @@ export async function generateConversationReply(input: ConversationReplyInput): 
     maxTokens: 1600,
     temperature: 0.6,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, ConversationReplySchema).ok,
   });
 
   if (!result.ok) {

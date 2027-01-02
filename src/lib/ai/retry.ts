@@ -27,11 +27,7 @@ function backoffMs(attempt: number): number {
   return Math.round(capped / 2 + Math.random() * (capped / 2));
 }
 
-/**
- * Upper bound on honoring a provider-stated wait. Rate limits clear in a
- * few seconds; anything longer is not worth holding a request open for,
- * so we fall back to the normal backoff and let the next provider try.
- */
+/** Longer windows skip this retry so fallback can use the remaining time. */
 const MAX_RETRY_AFTER_MS = 6000;
 
 function waitMs(err: unknown, attempt: number): number {
@@ -53,7 +49,7 @@ function waitMs(err: unknown, attempt: number): number {
  * maxRetries is the number of *extra* attempts beyond the first — 0 means
  * "try once, don't retry."
  */
-export async function withRetry<T>(fn: () => Promise<T>, maxRetries: number): Promise<T> {
+export async function withRetry<T>(fn: () => Promise<T>, maxRetries: number, deadlineMs = Infinity): Promise<T> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -62,10 +58,12 @@ export async function withRetry<T>(fn: () => Promise<T>, maxRetries: number): Pr
     } catch (err) {
       lastError = err;
       const retryable = err instanceof AiError && err.retryable;
-      if (!retryable || attempt === maxRetries) {
+      if (!(err instanceof AiError) || !retryable || attempt === maxRetries) {
         throw err;
       }
-      await sleep(waitMs(err, attempt));
+      const wait = waitMs(err, attempt);
+      if ((err.retryAfterMs ?? 0) > MAX_RETRY_AFTER_MS || Date.now() + wait + 250 >= deadlineMs) throw err;
+      await sleep(wait);
     }
   }
 

@@ -201,6 +201,7 @@ export async function runCampaignPlanner(input: CampaignPlannerInput): Promise<C
     // Lower on a revision: the job is targeted editing, not fresh ideas.
     temperature: isRefinement ? 0.3 : 0.5,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, CampaignPlanSchema).ok,
   });
 
   if (!result.ok) {

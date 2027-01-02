@@ -82,6 +82,7 @@ export async function runDealAgent(input: DealAgentInput): Promise<DealAgentResu
     maxTokens: 600,
     temperature: 0.4,
     responseFormat: "json",
+    validateOutput: (text) => parseAiJson(text, DealRecommendationSchema).ok,
   });
 
   if (!result.ok) {
